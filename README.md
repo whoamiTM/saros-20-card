@@ -11,15 +11,16 @@ called and whatever language Home Assistant runs in. There are no helpers, scrip
 ## What it does
 
 - **Start, pause, resume, dock**, and a full clean.
-- **Rooms:** tap the rooms you want and press start.
+- **Your map, ready to tap:** the card traces your rooms from the robot's own map. Tap the ones you want and press start.
 - **Routines:** every routine you made in the Roborock app gets its own button.
 - **Mode, suction and water**, using the options your robot reports.
 - **History:** the last 10 days, with a timeline of each clean: rooms, pauses, bin emptying, mop washing.
+- **A map of each clean** in History, if you add the small automation below.
 - **Wear parts** with the life left. The reset buttons ask before they reset anything.
 - **Problems** reported by the robot and dock, in plain sight on the home screen.
 - Fits a wall tablet or a phone.
 
-![Map screen: rooms, mode, suction and start](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/map.png)
+![Map screen: traced rooms, mode, suction and start](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/map.png)
 
 ![History screen](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/history.png)
 
@@ -57,10 +58,28 @@ type: custom:saros-20-card
 entity: vacuum.saros_20
 ```
 
+## Save a map of each clean (optional)
+
+A card only runs while someone has it open, so an automation has to save the pictures. Import the blueprint,
+create an automation from it, and choose your robot's **Last clean end** sensor, **Cleaning** sensor and map:
+
+[![Import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FwhoamiTM%2Fsaros-20-card%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsave_map.yaml)
+
+From then on, each clean in History shows its map. The pictures are in Media → My media → saros-20-card, about
+50 KB each. Nothing deletes old ones for you. If a new clean starts within two minutes of the last one, that
+picture is skipped. This needs the `/media` folder that Home Assistant OS and Container installs have.
+
 ## Good to know
 
 **No rooms to pick?** Home Assistant must know which robot room is which area. Open the vacuum, go to its
 settings, choose **Map vacuum segments to areas** and save. The card shows the rooms of the map in use.
+
+**A room is a button instead of a shape?** The card tells rooms apart by the colour Home Assistant gives each
+room number, and some numbers share a colour (2 and 12, 8 and 13, 10 and 15, and any two that are 16 apart).
+When two such rooms are on one map the card does not guess: both get a button under the map.
+
+**Where is the robot?** While it works, the map screen shows the robot's own picture with its path. The button
+at the top switches between that and your rooms.
 
 **No reset buttons on the wear parts?** Home Assistant turns them off by default. Open the Roborock device,
 find the "Reset … consumable" buttons and enable them.

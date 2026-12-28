@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const card = new URL("../dist/saros-20-card.js", import.meta.url);
-const MAP = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><path d="M40 40h240v150H40z" fill="#6f9be8"/><path d="M290 40h260v210H290z" fill="#2ccfc3"/><path d="M40 200h240v160H40z" fill="#e07a5f"/><path d="M290 260h260v100H290z" fill="#e2b84a"/><circle cx="310" cy="340" r="9" fill="#0b0d11" stroke="#7bd88f" stroke-width="4"/></svg>`;
+const MAP = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><path d="M40 40h240v150H40z" fill="#a569bd"/><path d="M290 40h260v210H290z" fill="#f0b27a"/><path d="M40 200h240v160H40z" fill="#d98880"/><path d="M290 260h260v100H290z" fill="#349bdb"/><path d="M300 100h200M60 60l200 100" stroke="#93c2ee" stroke-width="4"/><path d="M340 120h60v60h-60z" fill="#5d6d7e"/><circle cx="310" cy="340" r="9" fill="#0b0d11" stroke="#7bd88f" stroke-width="4"/></svg>`;
 
 export async function launch({ files = {}, args = [] } = {}) {
   const seen = []; // which map pictures the card asked for
@@ -54,7 +54,10 @@ export async function launch({ files = {}, args = [] } = {}) {
       window.calls = []; window.fired = []; window.home = home; window.history_ = ${JSON.stringify(history)};
       home.formatEntityState = (s, v) => nice(v ?? s.state); home.formatEntityAttributeValue = (s, a, v) => nice(v);
       home.callService = async (d, s, data, target) => { calls.push([d + "." + s, target.entity_id, data]); if (window.refuse) throw new Error(window.refuse); };
-      home.callWS = async (m) => { calls.push(["ws", m.type]); return m.type.startsWith("history") ? window.history_ : home.entry; };
+      home.callWS = async (m) => { calls.push(["ws", m.type]); if (m.type.startsWith("history")) return window.history_;
+        if (m.type === "media_source/browse_media") { if (!home.shots) throw new Error("no such folder"); return { children: home.shots.map((n) => ({ title: n, media_content_id: m.media_content_id + "/" + n })) }; }
+        if (m.type === "media_source/resolve_media") return { url: "/map.svg?saved=" + m.media_content_id.split("/").pop() };
+        return home.entry; };
       for (const t of ["hass-more-info", "hass-action"]) addEventListener(t, (e) => fired.push([t, e.detail]));
       window.card = document.createElement("saros-20-card");
       card.setConfig(${JSON.stringify({ entity: "vacuum.robbi", ...config })}); card.hass = home; document.body.append(card);
@@ -62,10 +65,10 @@ export async function launch({ files = {}, args = [] } = {}) {
       await new Promise((r) => setTimeout(r, 150)); })()`);
   };
   // a real tap at the button's place on screen: an element that is covered or off screen fails
-  const tap = async (key) => {
+  const tap = async (key, across = 0.5, down = 0.5) => {
     const p = await run(`(async () => { const b = [...card.shadowRoot.querySelectorAll("[data-key]")].find((e) => e.dataset.key === ${JSON.stringify(key)});
       if (!b) return null; b.scrollIntoView({ block: "center", inline: "center" }); await new Promise((r) => setTimeout(r, 60));
-      const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return { x, y, hit: b.contains(card.shadowRoot.elementFromPoint(x, y)) }; })()`);
+      const r = b.getBoundingClientRect(), x = r.x + r.width * ${across}, y = r.y + r.height * ${down}; return { x, y, hit: b.contains(card.shadowRoot.elementFromPoint(x, y)) }; })()`);
     if (!p) throw new Error(`no button ${key}`);
     if (!p.hit) throw new Error(`button ${key} is covered or off screen`);
     await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: p.x, y: p.y }] });

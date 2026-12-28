@@ -56,12 +56,47 @@ test("wrong vacuum and bad config say so", async () => {
 
 test("the map is trimmed to its rooms and turned", async () => {
   const dims = async (map_rotation) => {
-    await b.open(makeHome(), {}, { map_rotation }); await b.tap("map");
+    await b.open(makeHome(), {}, { map_rotation }); await b.tap("map"); await b.tap("live1");
     await b.run("new Promise((r) => setTimeout(r, 200))");
     return b.run('(() => { const i = card.shadowRoot.querySelector(".mapbox img"); return [i.naturalWidth, i.naturalHeight, i.src.slice(0, 10)]; })()');
   };
   assert.deepEqual(await dims("0"), [510, 320, "data:image"]); // drawn at 40..550 x 40..360 in a 600x400 picture
   assert.deepEqual(await dims("90"), [320, 510, "data:image"]);
+});
+
+test("rooms are traced from the map and can be tapped", async () => {
+  for (const [w, h] of [[1280, 850], [390, 844]]) {
+    await b.size(w, h); await b.open(makeHome(), {}); await b.tap("map");
+    assert.equal(await b.run('card.shadowRoot.querySelectorAll(".plan polygon").length'), 4);
+    assert.equal(await b.run('card.shadowRoot.querySelectorAll(".rooms .rm").length'), 0, "no spare buttons");
+    await b.run("calls.length = 0"); await b.tap("shape17", 0.1, 0.1); // the floor itself, beside the label
+    await b.tap("gostart");
+    assert.deepEqual(await sent(), [["vacuum.clean_area", "vacuum.robbi", { cleaning_area_id: ["pantry"] }]]);
+    await b.tap("pickpantry"); await b.tap("gostart"); assert.deepEqual(await sent(), [], "the label unpicks it again");
+  }
+  await b.size(1280, 850);
+});
+
+test("while it works the robot's own map shows; the user can switch", async () => {
+  await b.open(makeHome({ vacuum: "cleaning", job: "on" }), {}); await b.tap("map");
+  const plans = () => b.run('card.shadowRoot.querySelectorAll(".plan").length');
+  assert.equal(await plans(), 0); await b.tap("live"); assert.equal(await plans(), 1); await b.tap("live1"); assert.equal(await plans(), 0);
+});
+
+test("a map that cannot be traced keeps the picture and the buttons", async () => {
+  const h = makeHome(), v = h.entry.options.vacuum; // these room numbers are not on the picture
+  v.area_mapping = { atelier: ["0_9"], pantry: ["0_11"] }; v.last_seen_segments = [{ id: "0_9", group: "Ground" }, { id: "0_11", group: "Ground" }];
+  await b.open(h, {}); await b.tap("map"); await b.run("new Promise((r) => setTimeout(r, 200))");
+  assert.equal(await b.run('card.shadowRoot.querySelectorAll(".mapbox img").length'), 1);
+  assert.equal(await b.run('card.shadowRoot.querySelectorAll(".rooms .rm").length'), 2);
+});
+
+test("a saved map shows with its own clean only", async () => {
+  await b.open({ ...makeHome(), shots: [`${T0 + 1800}.png`] }, makeHistory());
+  const pics = () => b.run('new Promise((r) => setTimeout(() => r(card.shadowRoot.querySelectorAll(".shot img").length), 250))');
+  await b.tap("history"); await b.tap(`open${T0 + 1800}`); assert.equal(await pics(), 1);
+  await b.tap("list"); await b.tap(`open${T0 + 87000}`); assert.equal(await pics(), 0);
+  assert.deepEqual(b.errors, []);
 });
 
 test("a routine deleted in the app gets no tile", async () => {

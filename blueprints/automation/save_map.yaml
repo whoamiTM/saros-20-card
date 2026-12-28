@@ -1,0 +1,69 @@
+blueprint:
+  name: Saros 20 Card - save the map of each clean
+  description: >
+    Saves the robot's map picture two minutes after each clean, so Saros 20 Card can show it
+    in History. Pictures go to the media folder saros-20-card (about 50 KB each) and are never
+    deleted for you.
+  domain: automation
+  source_url: https://github.com/whoamiTM/saros-20-card/blob/main/blueprints/automation/save_map.yaml
+  homeassistant:
+    min_version: 2026.3.0
+  input:
+    last_clean_end:
+      name: Last clean end
+      description: The robot's "Last clean end" sensor (not "Last clean begin")
+      selector:
+        entity:
+          filter:
+            - integration: roborock
+              domain: sensor
+              device_class: timestamp
+    cleaning:
+      name: Cleaning
+      description: The robot's "Cleaning" sensor
+      selector:
+        entity:
+          filter:
+            - integration: roborock
+              domain: binary_sensor
+              device_class: running
+    maps:
+      name: Map
+      description: The robot's map. With several floors, choose them all; the one just cleaned is saved.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: roborock
+              domain: image
+mode: queued
+max: 5
+triggers:
+  - trigger: state
+    entity_id: !input last_clean_end
+    not_to: ["unknown", "unavailable"]
+variables:
+  maps: !input maps
+  end: "{{ as_timestamp(trigger.to_state.state, 0) | int }}"
+conditions:
+  # a restart or reload brings an old clean back: only a clean that just ended counts
+  - condition: template
+    value_template: "{{ 0 <= now().timestamp() - end < 900 }}"
+actions:
+  # the robot is on its way home; let the last map arrive
+  - delay: "00:02:00"
+  # a new clean is already changing the map: better no picture than the wrong one
+  - condition: state
+    entity_id: !input cleaning
+    state: "off"
+  - variables:
+      map: >
+        {{ expand(maps) | rejectattr('state', 'in', ['unknown', 'unavailable'])
+           | sort(attribute='state', reverse=true) | map(attribute='entity_id') | first | default('') }}
+  - condition: template
+    value_template: "{{ map != '' }}"
+  - action: image.snapshot
+    target:
+      entity_id: "{{ map }}"
+    data:
+      filename: "/media/saros-20-card/{{ end }}.png"

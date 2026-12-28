@@ -6,6 +6,8 @@
 const VERSION = "0.1.0";
 const TAG = "saros-20-card";
 const DOMAIN = "roborock";
+// where the blueprint saves one map picture per clean, as <end of the clean, unix time>.png
+const SHOTS = "media-source://media_source/local/saros-20-card";
 
 /* ---------------------------------------------------------------- lookups */
 
@@ -116,6 +118,178 @@ export function roomsFrom(hass, entry, mapName) {
     .filter(([, segs]) => segs?.length && (!current.size || segs.some((s) => current.has(flagOf(s)))))
     .map(([id]) => ({ id, name: hass.areas?.[id]?.name || id }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Room numbers of the loaded map, each with the area it is mapped to (if any). */
+export function segmentsFrom(entry, mapName) {
+  const opt = entry?.options?.vacuum || {};
+  const all = (opt.last_seen_segments || []).map((s) => { const [flag, n] = String(s.id).split("_"); return { flag, n: Number(n), id: s.id, map: s.group || `Map ${flag}` }; });
+  const here = all.filter((s) => s.map === mapName);
+  const use = here.length ? here : new Set(all.map((s) => s.flag)).size === 1 ? all : [];
+  const area = {};
+  for (const [id, segs] of Object.entries(opt.area_mapping || {})) for (const x of segs || []) area[x] = id;
+  return use.map((s) => ({ n: s.n, area: area[s.id] }));
+}
+
+/* ------------------------------------------------------------ map tracing */
+
+// Home Assistant's map picture paints each room in a colour fixed by its room number
+// (vacuum-map-parser's ROOM_COLORS, 1 to 16, then again from the start), so the picture itself
+// says which shape is which room. Some numbers share a colour (2 and 12, 8 and 13, 10 and
+// 15): if both are on one map nothing tells them apart, so neither is offered as a shape.
+const ROOM_COLORS = [
+  [240, 178, 122], [133, 193, 233], [217, 136, 128], [52, 152, 219], [205, 97, 85], [243, 156, 18], [88, 214, 141], [245, 176, 65],
+  [252, 212, 81], [72, 201, 176], [84, 153, 199], [133, 193, 233], [245, 176, 65], [82, 190, 128], [72, 201, 176], [165, 105, 189],
+];
+// drawn over rooms: walls and furniture, path, carpet, robot, dock
+const COVER = [[93, 109, 126], [147, 194, 238], [169, 247, 169], [255, 255, 255], [102, 254, 218]];
+const CELL = 4; // the integration draws one map cell as 4 x 4 pixels
+const FLAT = ["111,155,232", "44,207,195", "224,122,95", "226,184,74", "150,120,230", "110,190,110"];
+
+/** Trace the rooms of a map picture. px = RGBA bytes. Returns null when there is nothing to
+ *  trace, else { w, h, rooms: [{ n, area, points: "x,y x,y", x, y, rgb }] } in map cells;
+ *  n and area are missing on a shape that is no known room, or could be two. */
+export function traceRooms(px, width, height, segments, turn = 0) {
+  const w = Math.floor(width / CELL), h = Math.floor(height / CELL), size = w * h;
+  if (!size || !segments.length) return null;
+  const colors = [], owners = [];
+  ROOM_COLORS.forEach((c, i) => {
+    let k = colors.findIndex((x) => x.join() === c.join());
+    if (k < 0) { k = colors.push(c) - 1; owners.push([]); }
+    owners[k].push(...segments.filter((s) => (s.n - 1) % 16 === i));
+  });
+  // 1. every cell: k + 1 = room colour, 0 = outside, -1 = something drawn over a room
+  const kinds = [...colors, ...COVER], cache = new Map(), cell = new Int8Array(size);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = ((y * CELL + 2) * width + x * CELL + 2) * 4;
+    if (px[i + 3] < 128) continue;
+    const key = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+    let v = cache.get(key);
+    if (v === undefined) {
+      let best = 25, at = -1;
+      kinds.forEach((c, k) => { const d = Math.abs(c[0] - px[i]) + Math.abs(c[1] - px[i + 1]) + Math.abs(c[2] - px[i + 2]); if (d < best) { best = d; at = k; } });
+      v = px[i] + px[i + 1] + px[i + 2] < 60 ? 0 : at < 0 ? -1 : at < colors.length ? at + 1 : -1;
+      cache.set(key, v);
+    }
+    cell[y * w + x] = v;
+  }
+  const near = (i) => { const x = i % w, o = []; if (x) o.push(i - 1); if (x < w - 1) o.push(i + 1); if (i >= w) o.push(i - w); if (i < size - w) o.push(i + w); return o; };
+  // 2. a lone room-coloured cell is a blended edge of something else
+  const raw = cell.slice();
+  for (let i = 0; i < size; i++) if (raw[i] > 0 && !near(i).some((j) => raw[j] === raw[i])) cell[i] = -1;
+  // 3. grow the rooms over what covers them, furniture included (outside is black, so they stay inside)
+  let edge = [];
+  for (let i = 0; i < size; i++) if (cell[i] > 0) edge.push(i);
+  for (let step = 0; edge.length && step < 60; step++) {
+    const next = [];
+    for (const i of edge) for (const j of near(i)) if (cell[j] < 0) { cell[j] = cell[i]; next.push(j); }
+    edge = next;
+  }
+  // 4. one clean outline per room
+  const rooms = [];
+  colors.forEach((_, k) => {
+    const own = biggest(close(cell, k + 1, w, h), near);
+    if (!own || own.count < 40) return;
+    const [x, y] = middle(own.mask, w, h);
+    const one = owners[k].length === 1 ? owners[k][0] : {};
+    rooms.push({ n: one.n, area: one.area, mask: own.mask, count: own.count, loop: simplify(outline(own.mask, w, h), 1.8), x: x + 0.5, y: y + 0.5 });
+  });
+  if (!rooms.some((r) => r.area)) return null;
+  // 5. neighbours get different colours, in room order so they stay the same from clean to clean
+  rooms.sort((a, b) => (a.n ?? 99) - (b.n ?? 99));
+  rooms.forEach((r, i) => {
+    const used = rooms.slice(0, i).filter((o) => touching(r.mask, o.mask, w, h)).map((o) => o.rgb);
+    r.rgb = FLAT.find((c) => !used.includes(c)) || FLAT[i % FLAT.length];
+  });
+  rooms.sort((a, b) => b.count - a.count); // drawn largest first
+  // 6. turn, and cut to size
+  const spin = ([x, y]) => (turn === 90 ? [h - y, x] : turn === 180 ? [w - x, h - y] : turn === 270 ? [y, w - x] : [x, y]);
+  const all = rooms.flatMap((r) => (r.loop = r.loop.map(spin)));
+  const x0 = Math.min(...all.map((p) => p[0])) - 3, y0 = Math.min(...all.map((p) => p[1])) - 3;
+  const out = { w: Math.max(...all.map((p) => p[0])) + 3 - x0, h: Math.max(...all.map((p) => p[1])) + 3 - y0 };
+  out.rooms = rooms.map((r) => { const [x, y] = spin([r.x, r.y]); return { n: r.n, area: r.area, rgb: r.rgb, x: x - x0, y: y - y0, points: r.loop.map((p) => `${p[0] - x0},${p[1] - y0}`).join(" ") }; });
+  return out;
+}
+
+/** Fill cracks and nicks up to 6 cells wide, without taking another room's cells. */
+function close(cell, v, w, h, r = 3) {
+  const sweep = (m, on) => { // box dilate (on = 1) or erode (on = 0), rows then columns
+    for (const [n, len, a, b] of [[h, w, w, 1], [w, h, 1, w]]) {
+      const src = m.slice();
+      for (let i = 0; i < n; i++) for (let j = 0; j < len; j++) if (src[i * a + j * b] === on)
+        for (let d = -r; d <= r; d++) if (j + d >= 0 && j + d < len) m[i * a + (j + d) * b] = on;
+    }
+    return m;
+  };
+  const m = new Uint8Array(cell.length);
+  for (let i = 0; i < m.length; i++) m[i] = cell[i] === v ? 1 : 0;
+  sweep(sweep(m, 1), 0);
+  for (let i = 0; i < m.length; i++) if (cell[i] === v) m[i] = 1; else if (cell[i] > 0) m[i] = 0;
+  return m;
+}
+/** The largest connected piece. */
+function biggest(m, near) {
+  const seen = new Uint8Array(m.length);
+  let best = null;
+  for (let s = 0; s < m.length; s++) {
+    if (!m[s] || seen[s]) continue;
+    const list = [s]; seen[s] = 1;
+    for (let q = 0; q < list.length; q++) for (const j of near(list[q])) if (m[j] && !seen[j]) { seen[j] = 1; list.push(j); }
+    if (!best || list.length > best.length) best = list;
+  }
+  if (!best) return null;
+  const mask = new Uint8Array(m.length);
+  for (const i of best) mask[i] = 1;
+  return { mask, count: best.length };
+}
+/** The outer edge of a mask as a loop of corner points; holes (furniture) are dropped. */
+function outline(m, w, h) {
+  const on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && m[y * w + x] === 1;
+  const s = m.indexOf(1), sx = s % w, sy = (s - sx) / w; // topmost row, leftmost cell: on the outer edge
+  let x = sx, y = sy, d = 0; // walk clockwise, room on the right; d: 0 right, 1 down, 2 left, 3 up
+  const pts = [], D = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const ahead = [[[0, -1], [0, 0]], [[0, 0], [-1, 0]], [[-1, 0], [-1, -1]], [[-1, -1], [0, -1]]]; // cells ahead: left, right
+  do {
+    x += D[d][0]; y += D[d][1];
+    const [l, r] = ahead[d].map(([a, b]) => on(x + a, y + b));
+    const turn = l && r ? 3 : r ? 0 : 1; // left, straight on, right
+    if (turn) { pts.push([x, y]); d = (d + turn) % 4; }
+  } while (x !== sx || y !== sy || d !== 0);
+  return pts;
+}
+/** Douglas-Peucker on a closed loop. */
+function simplify(p, eps) {
+  const cut = (a) => {
+    if (a.length < 3) return a;
+    const [[x1, y1], [x2, y2]] = [a[0], a[a.length - 1]], len = Math.hypot(x2 - x1, y2 - y1) || 1;
+    let far = 0, at = 0;
+    for (let i = 1; i < a.length - 1; i++) { const d = Math.abs((x2 - x1) * (a[i][1] - y1) - (y2 - y1) * (a[i][0] - x1)) / len; if (d > far) { far = d; at = i; } }
+    return far > eps ? [...cut(a.slice(0, at + 1)).slice(0, -1), ...cut(a.slice(at))] : [a[0], a[a.length - 1]];
+  };
+  let far = 0, at = 0;
+  p.forEach((q, i) => { const d = Math.hypot(q[0] - p[0][0], q[1] - p[0][1]); if (d > far) { far = d; at = i; } });
+  return [...cut(p.slice(0, at + 1)).slice(0, -1), ...cut([...p.slice(at), p[0]]).slice(0, -1)];
+}
+/** The cell deepest inside a mask: where its label goes. */
+function middle(m, w, h) {
+  const d = new Uint16Array(m.length);
+  const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : d[y * w + x]);
+  let best = 0, bx = 0, by = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y * w + x]) d[y * w + x] = 1 + Math.min(at(x - 1, y), at(x, y - 1), at(x - 1, y - 1), at(x + 1, y - 1));
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+    const i = y * w + x;
+    if (!m[i]) continue;
+    d[i] = Math.min(d[i], 1 + Math.min(at(x + 1, y), at(x, y + 1), at(x + 1, y + 1), at(x - 1, y + 1)));
+    if (d[i] > best) { best = d[i]; bx = x; by = y; }
+  }
+  return [bx, by];
+}
+function touching(a, b, w, h) {
+  for (let y = 4; y < h - 4; y++) for (let x = 4; x < w - 4; x++) {
+    const i = y * w + x;
+    if (a[i] && (b[i + 1] || b[i - 1] || b[i + w] || b[i - w] || b[i + 4] || b[i - 4] || b[i + 4 * w] || b[i - 4 * w])) return true;
+  }
+  return false;
 }
 
 /* ---------------------------------------------------------------- history */
@@ -295,6 +469,12 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .ml { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
 .mapbox { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; }
 .mapbox img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.mapbox { container-type: size; }
+.plan { position: relative; width: min(100cqw, 100cqh * var(--r)); }
+.plan svg { position: absolute; inset: 0; width: 100%; height: 100%; } .plan polygon[data-act] { cursor: pointer; }
+.lb { position: absolute; transform: translate(-50%,-50%); padding: 5px 10px; border-radius: 15px; font-size: 13px; font-weight: 500; line-height: 1.15; text-align: center; width: max-content; max-width: 92px; background: rgba(0,0,0,.4); }
+.lb[aria-pressed=true] { background: #fff; color: #0a2a52; }
+.swap { min-height: 44px; padding: 0 18px; border-radius: 22px; background: rgba(255,255,255,.1); font-size: 15px; flex-shrink: 0; } .hint + .swap { margin-left: 0; }
 .rooms { display: flex; flex-wrap: wrap; gap: 10px; max-height: 172px; }
 .rm { min-height: 46px; padding: 0 18px; border-radius: 23px; font-size: 17px; font-weight: 500; background: #2a2b2f; }
 .rm[aria-pressed=true] { background: #fff; color: #0a2a52; }
@@ -324,6 +504,7 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .hb { flex: 1; min-height: 0; display: flex; gap: 40px; padding: 0 40px 30px 64px; }
 .hs { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
 .hside { width: 400px; flex-shrink: 0; display: flex; flex-direction: column; gap: 30px; justify-content: center; }
+.shot { width: 500px; } .shot img { width: 100%; max-height: 640px; object-fit: contain; }
 .tn { display: flex; align-items: baseline; gap: 8px; } .tn b { font-size: 58px; font-weight: 300; line-height: 1; } .tn.big b { font-size: 110px; letter-spacing: -.02em; }
 .tn span { font-size: 26px; color: rgba(255,255,255,.75); } .tl { font-size: 20px; color: rgba(255,255,255,.72); margin-top: 8px; }
 .run { min-height: 118px; border-radius: 36px; padding: 14px 30px; display: flex; align-items: center; gap: 26px; text-align: left; background: #262729; width: 100%; flex-shrink: 0; }
@@ -348,11 +529,11 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .narrow .enter { height: 56px; padding: 0 22px; font-size: 20px; } .narrow .row { margin-top: 0; } .narrow .pill { font-size: 16px; padding: 0 16px; gap: 10px; }
 .narrow .tile { flex-basis: 160px; height: 132px; padding: 16px; border-radius: 24px; } .narrow .tile.n { flex-basis: 130px; } .narrow .nm { font-size: 17px; }
 .narrow .info { font-size: 17px; padding: 12px 18px; min-height: 60px; } .narrow .parts { padding: 16px 18px; }
-.narrow .map { padding: 12px 14px 16px; } .narrow .mb { flex-direction: column; } .narrow .mapbox { flex: none; height: min(78vw, 420px); }
-.narrow .mr { width: auto; } .narrow .mt { font-size: 24px; } .narrow .hint { display: none; } .narrow .mh { gap: 8px; } .narrow .rooms { max-height: none; } .narrow .rts { gap: 12px; }
+.narrow .map { padding: 12px 14px 16px; } .narrow .mb { flex-direction: column; } .narrow .mapbox { flex: none; height: min(105vw, 520px); }
+.narrow .mr { width: auto; } .narrow .mt { font-size: 24px; } .narrow .hint { display: none; } .narrow .mh { gap: 8px; } .narrow .rooms { max-height: none; } .narrow .lb { font-size: 11px; padding: 4px 7px; max-width: 72px; } .narrow .swap { margin-left: auto; font-size: 13px; padding: 0 14px; } .narrow .rts { gap: 12px; }
 .narrow .panel, .narrow .hs, .narrow .sheet { overflow: visible; }
 .narrow .hb { flex-direction: column; padding: 0 14px 18px; gap: 18px; } .narrow .hh { min-height: 64px; padding: 0 10px; }
-.narrow .hside { width: auto; flex-direction: row; flex-wrap: wrap; justify-content: space-between; gap: 14px; padding: 0 8px; } .narrow .hside .robot, .narrow .hside img { display: none; }
+.narrow .hside { width: auto; flex-direction: row; flex-wrap: wrap; justify-content: space-between; gap: 14px; padding: 0 8px; } .narrow .hside .robot, .narrow .hside:not(.shot) img { display: none; } .narrow .shot img { max-height: 60vh; }
 .narrow .tn b, .narrow .tn.big b { font-size: 34px; } .narrow .tn span { font-size: 16px; } .narrow .tl { font-size: 14px; }
 .narrow .run { min-height: 92px; padding: 12px 16px; gap: 16px; border-radius: 26px; } .narrow .rw { font-size: 21px; } .narrow .rk { font-size: 15px; }
 .narrow .sheet { padding: 18px 16px; border-radius: 26px; } .narrow .sh { font-size: 21px; } .narrow .tags { margin-left: 0; font-size: 16px; }
@@ -360,13 +541,15 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .err { padding: 18px 20px; border-radius: 16px; background: #202125; color: #fff; font-size: 16px; line-height: 1.45; }
 `;
 
+function pixels(img) {
+  const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true });
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  g.drawImage(img, 0, 0);
+  return g.getImageData(0, 0, c.width, c.height);
+}
 /** The picture without its empty border (everything like the corner pixel), turned clockwise. */
 function trim(img, turn) {
-  const w = img.naturalWidth, h = img.naturalHeight;
-  const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true });
-  c.width = w; c.height = h;
-  g.drawImage(img, 0, 0);
-  const p = g.getImageData(0, 0, w, h).data;
+  const { data: p, width: w, height: h } = pixels(img);
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = (y * w + x) * 4;
@@ -431,7 +614,7 @@ export class Saros20Card extends Base {
     if (!String(config.entity).startsWith("vacuum.")) throw new Error("entity must be a vacuum");
     const turn = Number(config.map_rotation || 0);
     if (![0, 90, 180, 270].includes(turn)) throw new Error("map_rotation must be 0, 90, 180 or 270");
-    if (config.entity !== this._config?.entity) { this._map = this._entry = this._runs = this._ids = undefined; }
+    if (config.entity !== this._config?.entity) { this._made = this._shots = this._entry = this._runs = this._ids = undefined; }
     this._config = config;
     this._turn = turn;
     this._draw();
@@ -504,6 +687,24 @@ export class Saros20Card extends Base {
     this._draw();
   }
 
+  /** Which cleans have a saved map picture (see blueprints/). No folder = none saved. */
+  async _loadShots() {
+    try {
+      const dir = await this._hass.callWS({ type: "media_source/browse_media", media_content_id: SHOTS });
+      this._shots = Object.fromEntries((dir.children || []).map((c) => [String(c.media_content_id).split("/").pop().replace(/\.png$/, ""), { id: c.media_content_id }]));
+    } catch (e) { this._shots = {}; }
+    this._draw();
+  }
+  _shotOf(run) {
+    const shot = this._shots?.[run.end];
+    if (!shot) return null;
+    if (!shot.asked) {
+      shot.asked = true;
+      this._hass.callWS({ type: "media_source/resolve_media", media_content_id: shot.id }).then((r) => { shot.url = r.url; this._draw(); }, () => {});
+    }
+    return shot.url ? this._picOf(`shot${run.end}`, shot.url) : null;
+  }
+
   _state() {
     const s = this._hass.states[this._ids.vacuum];
     const on = this._s("job")?.state === "on"; // Roborock: a job is not complete yet
@@ -545,27 +746,39 @@ export class Saros20Card extends Base {
   _mins(v) { return v * (HOURS[this._s("time")?.attributes.unit_of_measurement] ?? HOURS.min) * 60; }
 
   _rooms() { return this._entry ? roomsFrom(this._hass, this._entry, this._s("selectedMap")?.state) : []; }
-  _mapImage() {
+  _mapUrl() {
     const { maps } = this._ids, now = this._s("selectedMap")?.state;
     const id = maps.find((m) => this._short(m) === now) || (maps.length === 1 || !now ? maps[0] : undefined);
     const s = id && this._hass.states[id];
     if (!s || s.state === "unavailable" || !s.attributes.entity_picture) return null;
     const url = s.attributes.entity_picture;
-    return this._trimmed(`${url}${url.includes("?") ? "&" : "?"}state=${encodeURIComponent(s.state)}`);
+    return `${url}${url.includes("?") ? "&" : "?"}state=${encodeURIComponent(s.state)}`;
   }
-  /** Home Assistant's map has wide empty margins: cut them off and turn the map. Shows the
-   *  previous map until the new one is ready, and the plain picture if that fails. */
-  _trimmed(url) {
-    const key = `${url}|${this._turn}`;
-    if (this._map?.key !== key) {
-      this._map = { key, src: this._map?.src || "" };
+  /** make(picture), worked out once per key. Until it is ready: the slot's previous result. */
+  _work(slot, key, url, make, fallback) {
+    this._made = this._made || {};
+    const old = this._made[slot];
+    if (old?.key !== key) {
+      const job = (this._made[slot] = { key, value: old?.value });
+      const done = (v) => { job.value = v; if (this._made?.[slot] === job) this._draw(); };
       const img = new Image();
-      const done = (src) => { if (this._map.key === key) { this._map.src = src; this._draw(); } };
-      img.onerror = () => done(url);
-      img.onload = () => { try { done(trim(img, this._turn)); } catch (e) { done(url); } };
+      img.onerror = () => done(fallback);
+      img.onload = () => { try { done(make(img)); } catch (e) { done(fallback); } };
       img.src = url;
     }
-    return this._map.src;
+    return this._made[slot].value;
+  }
+  /** The robot's own picture, without its wide empty margins, turned. */
+  _picOf(slot, url) { return url && this._work(slot, `${url}|${this._turn}`, url, (img) => trim(img, this._turn), url); }
+  /** The traced rooms: undefined = not ready yet, null = this map cannot be traced. */
+  _plan(url) {
+    if (url && this._entry === null && !this._roomsError) return undefined; // rooms still loading
+    const segs = segmentsFrom(this._entry, this._s("selectedMap")?.state);
+    if (!url || !segs.some((s) => s.area)) return null;
+    return this._work("plan", `${url}|${this._turn}|${JSON.stringify(segs)}`, url, (img) => {
+      const g = pixels(img);
+      return traceRooms(g.data, g.width, g.height, segs, this._turn);
+    }, null);
   }
 
   /* ---- drawing ---- */
@@ -696,14 +909,22 @@ export class Saros20Card extends Base {
     if (!tabs.includes(u.tab)) u.tab = "Room";
     const rooms = this._rooms(), picked = u.sel.filter((id) => rooms.some((r) => r.id === id));
     const n = picked.length, roomTab = u.tab === "Room";
-    let left;
+    let left, swap = "";
     if (u.tab === "Routine") left = `<div class="rts scroll" data-keep="rts">${routines.map((id, k) => this._routineTile(id, k)).join("")}</div>`;
     else {
-      const src = this._mapImage();
-      left = `<div class="mapbox">${src ? `<img src="${esc(src)}" alt="Map of your home">` : '<div class="note">No map from the robot yet.</div>'}</div>`;
-      if (roomTab && rooms.length) left += `<div class="rooms scroll" data-keep="rooms">${rooms.map((r) => this._btn("pick", esc(r.name), { cls: "rm", arg: r.id, attrs: `aria-pressed="${picked.includes(r.id)}"` })).join("")}</div>`;
-      else if (roomTab && this._roomsError) left += `<div class="note">Could not read your rooms from Home Assistant. ${this._btn("reload", "Try again")}</div>`;
-      else if (roomTab && this._entry) left += `<div class="note">To clean single rooms, tell Home Assistant which robot room is which area: open the vacuum, then its settings, and choose <b>Map vacuum segments to areas</b>. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;
+      const url = this._mapUrl();
+      // At work the robot's own picture is more use: it shows the robot and its path.
+      const live = u.live ?? (st.busy || st.held);
+      const plan = live ? null : this._plan(url);
+      const pic = plan === null ? this._picOf("map", url) : null;
+      const shown = plan ? this._planView(plan, rooms, picked, roomTab) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? "" : '<div class="note">No map from the robot yet.</div>';
+      swap = url && (plan || live) ? this._btn("live", live ? "Show rooms" : "Show robot map", { cls: "swap", arg: live ? "" : "1" }) : "";
+      left = `<div class="mapbox">${shown}</div>`;
+      // rooms that have no shape to tap get a button
+      const chips = plan === undefined ? [] : rooms.filter((r) => !plan?.rooms.some((x) => x.area === r.id));
+      if (roomTab && chips.length) left += `<div class="rooms scroll" data-keep="rooms">${chips.map((r) => this._btn("pick", esc(r.name), { cls: "rm", arg: r.id, attrs: `aria-pressed="${picked.includes(r.id)}"` })).join("")}</div>`;
+      if (roomTab && !rooms.length && this._roomsError) left += `<div class="note">Could not read your rooms from Home Assistant. ${this._btn("reload", "Try again")}</div>`;
+      else if (roomTab && !rooms.length && this._entry) left += `<div class="note">To clean single rooms, tell Home Assistant which robot room is which area: open the vacuum, then its settings, and choose <b>Map vacuum segments to areas</b>. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;
     }
     const mode = this._live("mode"), vac = this._s("vacuum"), water = this._live("water");
     const fans = vac?.attributes.fan_speed_list || [];
@@ -720,12 +941,28 @@ export class Saros20Card extends Base {
     const count = `${n} ${n === 1 ? "room" : "rooms"}`;
     const label = st.offline ? "Offline" : st.busy ? "Pause" : st.held ? "Resume" : roomTab ? (n ? `Clean ${count}` : "Pick rooms") : u.tab === "Full" ? "Clean all" : "Pick a routine";
     const hint = !start ? label : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap the rooms to clean" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
-    return `<div class="app"><div class="map"><div class="mh">${this._btn("home", ICON.back, { cls: "icon", label: "Back" })}<div><div class="mt">${esc(this._title())}</div><div class="ms stat">${this._statusLine()}</div></div><div class="hint">${esc(hint)}</div></div>`
+    return `<div class="app"><div class="map"><div class="mh">${this._btn("home", ICON.back, { cls: "icon", label: "Back" })}<div><div class="mt">${esc(this._title())}</div><div class="ms stat">${this._statusLine()}</div></div><div class="hint">${esc(hint)}</div>${swap}</div>`
       + `<div class="mb"><div class="ml">${left}</div><div class="mr">${panel}<div class="tray"><div class="tabs" role="tablist">${tabs.map((t) => this._btn("tab", t, { cls: "tab", arg: t, attrs: `role="tab" aria-selected="${t === u.tab}"` })).join("")}</div>`
       + `<div class="ctr">${this._btn("panel", ICON.mode + esc(mode ? this._text(mode) : "Settings"), { cls: "side", attrs: `aria-expanded="${u.panel}"` })}`
       + this._btn("go", st.busy ? ICON.pause : ICON.play, { cls: "go", arg: st.act, label, off: !ready })
       + this._btn("dock", `${ICON.dock}Dock`, { cls: "side", off: st.offline })
       + `</div><div class="msg" role="status">${esc(u.msg)}</div></div></div></div></div></div>`;
+  }
+
+  _planView(plan, rooms, picked, tap) {
+    const named = new Set();
+    let shapes = "", labels = "";
+    // largest first: a room drawn inside another one stays on top
+    for (const r of plan.rooms) {
+      const room = rooms.find((x) => x.id === r.area), on = !!(tap && room && picked.includes(room.id));
+      const dim = tap && picked.length && !on;
+      shapes += `<polygon points="${r.points}"${tap && room ? ` data-act="pick" data-arg="${esc(room.id)}" data-key="shape${r.n}"` : ""} fill="rgba(${r.rgb},${dim ? 0.25 : 1})" stroke="${on ? "#fff" : "#000"}" stroke-width="${on ? 4 : 1.5}"/>`;
+      if (!room || named.has(room.id)) continue;
+      named.add(room.id);
+      const at = `style="left:${((r.x / plan.w) * 100).toFixed(2)}%;top:${((r.y / plan.h) * 100).toFixed(2)}%"`;
+      labels += tap ? this._btn("pick", esc(room.name), { cls: "lb", arg: room.id, attrs: `aria-pressed="${on}" ${at}` }) : `<span class="lb" ${at}>${esc(room.name)}</span>`;
+    }
+    return `<div class="plan" style="aspect-ratio:${plan.w}/${plan.h};--r:${plan.w / plan.h}"><svg viewBox="0 0 ${plan.w} ${plan.h}" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>${labels}</div>`;
   }
 
   _figures(r) {
@@ -758,7 +995,7 @@ export class Saros20Card extends Base {
   }
 
   _runScreen(r) {
-    const items = [];
+    const items = [], shot = this._shotOf(r);
     const at = (s, what, main) => items.push([s, `<div class="ti ${main ? "m" : ""}"><span class="t">${esc(this._clock(r.begin + s))}</span><span class="d"></span><b>${esc(what)}</b></div>`]);
     const count = (v) => r.events.filter((e) => e.v === v && r.begin + e.s <= r.end + (v === "paused" ? 0 : 240)).length;
     if (r.events.length) {
@@ -771,7 +1008,7 @@ export class Saros20Card extends Base {
     const tags = [r.routine && `Routine: ${r.routine}`, ...this._figures(r)].filter(Boolean).map((t) => `<span>${t.includes("Routine: ") ? esc(t) : t}</span>`);
     for (const [v, t] of [["emptying_the_bin", "Bin emptied"], ["washing_the_mop", "Mop washed"], ["paused", "Paused"]]) if (count(v)) tags.push(`<span>${t} ×${count(v)}</span>`);
     const head = r.cruise ? "Cruise" : r.ok === true ? "Cleaning finished" : r.ok === false ? "Cleaning interrupted" : "Clean";
-    return `<div class="app plain"><div class="hist"><div class="hh">${this._btn("list", ICON.back, { cls: "icon", label: "Back to history" })}<h1>${esc(this._day(r.begin))}</h1></div><div class="hb"><div class="hside">${this._picture()}</div>`
+    return `<div class="app plain"><div class="hist"><div class="hh">${this._btn("list", ICON.back, { cls: "icon", label: "Back to history" })}<h1>${esc(this._day(r.begin))}</h1></div><div class="hb">${shot ? `<div class="hside shot"><img src="${esc(shot)}" alt="Map after this clean"></div>` : `<div class="hside">${this._picture()}</div>`}`
       + `<div class="sheet scroll" data-keep="run"><div class="sh">${badge(r)}<span>${head}</span></div><div class="tags">${tags.join("")}</div>`
       + (items.length ? `<div>${items.map((x) => x[1]).join("")}</div><div class="fn">${r.steps.length ? "Room times come from where the robot was, so they are approximate." : ""}</div>` : '<div class="fn">No timeline: Home Assistant has no status history for this clean.</div>')
       + "</div></div></div></div>";
@@ -794,17 +1031,18 @@ export class Saros20Card extends Base {
     if (!b || b.getAttribute("aria-disabled") === "true") return;
     const { act, arg } = b.dataset, u = this._ui, i = this._ids;
     const vac = (service, data, sent) => this._call("vacuum", service, i.vacuum, data, sent);
-    const go = (screen) => { u.screen = screen; u.msg = ""; u.panel = false; u.open = null; };
+    const go = (screen) => { u.screen = screen; u.live = null; u.msg = ""; u.panel = false; u.open = null; };
     const st = this._state();
     switch (act) {
       case "home": go("home"); break;
       case "map": go("map"); break;
       case "rooms": go("map"); u.tab = "Room"; break;
-      case "history": go("history"); this._loadRuns(); break;
+      case "history": go("history"); this._loadRuns(); this._loadShots(); break;
       case "open": u.open = Number(arg); break;
       case "list": u.open = null; break;
       case "cruise": u.cruise = arg === "1"; break;
       case "tab": u.tab = arg; u.msg = ""; break;
+      case "live": u.live = arg === "1"; break;
       case "panel": u.panel = !u.panel; break;
       case "reload": this._loadRooms(); return;
       case "pick": u.sel = u.sel.includes(arg) ? u.sel.filter((x) => x !== arg) : [...u.sel, arg]; u.msg = ""; break;
