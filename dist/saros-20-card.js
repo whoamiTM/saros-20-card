@@ -956,7 +956,7 @@ export class Saros20Card extends Base {
     for (const r of plan.rooms) {
       const room = rooms.find((x) => x.id === r.area), on = !!(tap && room && picked.includes(room.id));
       const dim = tap && picked.length && !on;
-      shapes += `<polygon points="${r.points}"${tap && room ? ` data-act="pick" data-arg="${esc(room.id)}" data-key="shape${r.n}"` : ""} fill="rgba(${r.rgb},${dim ? 0.25 : 1})" stroke="${on ? "#fff" : "#000"}" stroke-width="${on ? 4 : 1.5}"/>`;
+      shapes += `<polygon points="${r.points}"${tap && room ? ` data-act="pick" data-arg="${esc(room.id)}" data-key="shape${r.n}"` : ""} fill="rgba(${r.rgb},${dim ? 0.25 : 1})" stroke="${on ? "#fff" : "#000"}" stroke-width="${on ? 7 : 3}" vector-effect="non-scaling-stroke"/>`;
       if (!room || named.has(room.id)) continue;
       named.add(room.id);
       const at = `style="left:${((r.x / plan.w) * 100).toFixed(2)}%;top:${((r.y / plan.h) * 100).toFixed(2)}%"`;
