@@ -270,17 +270,22 @@ function simplify(p, eps) {
   p.forEach((q, i) => { const d = Math.hypot(q[0] - p[0][0], q[1] - p[0][1]); if (d > far) { far = d; at = i; } });
   return [...cut(p.slice(0, at + 1)).slice(0, -1), ...cut([...p.slice(at), p[0]]).slice(0, -1)];
 }
-/** The cell deepest inside a mask: where its label goes. */
+/** The cell deepest inside a mask, nearest its middle if several are: where its label goes. */
 function middle(m, w, h) {
   const d = new Uint16Array(m.length);
   const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : d[y * w + x]);
-  let best = 0, bx = 0, by = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y * w + x]) d[y * w + x] = 1 + Math.min(at(x - 1, y), at(x, y - 1), at(x - 1, y - 1), at(x + 1, y - 1));
+  let best = 0, bx = 0, by = 0, cx = 0, cy = 0, n = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y * w + x]) { n++; cx += x; cy += y; d[y * w + x] = 1 + Math.min(at(x - 1, y), at(x, y - 1), at(x - 1, y - 1), at(x + 1, y - 1)); }
   for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
     const i = y * w + x;
     if (!m[i]) continue;
     d[i] = Math.min(d[i], 1 + Math.min(at(x + 1, y), at(x, y + 1), at(x + 1, y + 1), at(x - 1, y + 1)));
-    if (d[i] > best) { best = d[i]; bx = x; by = y; }
+    if (d[i] > best) best = d[i];
+  }
+  let gap = Infinity;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (best && d[y * w + x] === best) {
+    const g = Math.hypot(x - cx / n, y - cy / n);
+    if (g < gap) { gap = g; bx = x; by = y; }
   }
   return [bx, by];
 }
@@ -519,10 +524,10 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .sheet { flex: 1; min-width: 0; border-radius: 40px; background: #1c1c1e; padding: 26px 30px; }
 .sh { display: flex; align-items: center; gap: 14px; font-size: 28px; font-weight: 700; }
 .tags { font-size: 19px; color: rgba(255,255,255,.65); display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 24px 60px; }
-.ti { display: grid; grid-template-columns: 86px 26px minmax(0,1fr); gap: 0 16px; position: relative; padding-bottom: 26px; font-size: 19px; }
-.ti .t { color: rgba(255,255,255,.62); text-align: right; } .ti .d { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #1b8cf5; background: #1c1c1e; margin: 2px auto 0; z-index: 1; }
+.ti { display: grid; grid-template-columns: 100px 26px minmax(0,1fr); gap: 0 16px; position: relative; padding-bottom: 26px; font-size: 19px; }
+.ti .t { color: rgba(255,255,255,.62); text-align: right; white-space: nowrap; } .ti .d { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #1b8cf5; background: #1c1c1e; margin: 2px auto 0; z-index: 1; }
 .ti.m .d { background: #1b8cf5; } .ti.m b { font-size: 22px; } .ti b { font-weight: 400; } .ti.m b { font-weight: 700; }
-.ti:not(:last-child)::before { content: ""; position: absolute; left: 114px; top: 12px; bottom: -8px; width: 2px; background: #1b8cf5; }
+.ti:not(:last-child)::before { content: ""; position: absolute; left: 128px; top: 12px; bottom: -8px; width: 2px; background: #1b8cf5; }
 .fn { font-size: 15px; line-height: 1.45; color: rgba(255,255,255,.6); }
 
 .narrow.app { width: 100%; height: auto; border-radius: 24px; }
@@ -541,7 +546,7 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .narrow .tn b, .narrow .tn.big b { font-size: 34px; } .narrow .tn span { font-size: 16px; } .narrow .tl { font-size: 14px; }
 .narrow .run { min-height: 92px; padding: 12px 16px; gap: 16px; border-radius: 26px; } .narrow .rw { font-size: 21px; } .narrow .rk { font-size: 15px; }
 .narrow .sheet { padding: 18px 16px; border-radius: 26px; } .narrow .sh { font-size: 21px; } .narrow .tags { margin-left: 0; font-size: 16px; }
-.narrow .ti { grid-template-columns: 70px 22px minmax(0,1fr); gap: 0 10px; font-size: 16px; } .narrow .ti.m b { font-size: 18px; } .narrow .ti:not(:last-child)::before { left: 90px; }
+.narrow .ti { grid-template-columns: 82px 22px minmax(0,1fr); gap: 0 10px; font-size: 16px; } .narrow .ti.m b { font-size: 18px; } .narrow .ti:not(:last-child)::before { left: 102px; }
 .err { padding: 18px 20px; border-radius: 16px; background: #202125; color: #fff; font-size: 16px; line-height: 1.45; }
 `;
 
@@ -948,7 +953,7 @@ export class Saros20Card extends Base {
     const ready = !st.offline && !st.waiting && (!start || u.tab === "Full" || (roomTab && n > 0));
     const count = `${n} ${n === 1 ? "room" : "rooms"}`;
     const label = st.offline ? "Offline" : st.waiting ? { start: "Starting…", pause: "Pausing…", resume: "Resuming…" }[st.act] : st.busy ? "Pause" : st.held ? "Resume" : roomTab ? (n ? `Clean ${count}` : "Pick rooms") : u.tab === "Full" ? "Clean all" : "Pick a routine";
-    const hint = !start || st.waiting ? label : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap the rooms to clean" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
+    const hint = st.offline || st.waiting ? label : st.busy ? "The robot is working" : st.held ? "Paused: press start to go on" : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap the rooms to clean" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
     return `<div class="app"><div class="map"><div class="mh">${this._btn("home", ICON.back, { cls: "icon", label: "Back" })}<div><div class="mt">${esc(this._title())}</div><div class="ms stat">${this._statusLine()}</div></div><div class="hint">${esc(hint)}</div>${swap}</div>`
       + `<div class="mb"><div class="ml">${left}</div><div class="mr">${panel}<div class="tray"><div class="tabs" role="tablist">${tabs.map((t) => this._btn("tab", t, { cls: "tab", arg: t, attrs: `role="tab" aria-selected="${t === u.tab}"` })).join("")}</div>`
       + `<div class="ctr">${this._btn("panel", ICON.mode + esc(mode ? this._text(mode) : "Settings"), { cls: "side", attrs: `aria-expanded="${u.panel}"` })}`

@@ -12,7 +12,7 @@ export async function launch({ files = {}, args = [] } = {}) {
   const seen = []; // which map pictures the card asked for
   const server = createServer((q, r) => {
     const path = q.url.split("?")[0];
-    if (files[path]) { r.setHeader("content-type", "image/png"); return r.end(files[path]); }
+    if (files[path]) { r.setHeader("content-type", typeof files[path] === "string" ? "image/svg+xml" : "image/png"); return r.end(files[path]); }
     if (path === "/card.js") { r.setHeader("content-type", "text/javascript"); return r.end(readFileSync(card)); }
     if (path === "/map.svg" || path === "/wrong.svg") { seen.push(path); r.setHeader("content-type", "image/svg+xml"); return r.end(MAP); }
     if (path === "/") { r.setHeader("content-type", "text/html"); return r.end('<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0;background:#111"><script type="module" src="/card.js"></script>'); }

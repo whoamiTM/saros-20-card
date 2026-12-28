@@ -1,28 +1,88 @@
 # Saros 20 Card
 
 A Home Assistant dashboard card for the **Roborock Saros 20** that works like the phone app: a home
-screen, the map with your rooms, your app routines, cleaning history and wear parts.
+screen, your map with rooms you can tap, your app routines, cleaning history and wear parts.
 
-![Home screen of the card](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/home.png)
+![Map with two rooms picked](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/rooms.png)
 
 Pick your vacuum and you are done. The card finds everything else from it, whatever your entities are
 called and whatever language Home Assistant runs in. There are no helpers, scripts or other cards to install.
 
-## What it does
+[Every page](#every-page) · [Install](#install) · [Settings](#settings) · [Save a map of each clean](#save-a-map-of-each-clean-optional) · [Good to know](#good-to-know)
 
-- **Start, pause, resume, dock**, and a full clean.
-- **Your map, ready to tap:** the card traces your rooms from the robot's own map. Tap the ones you want and press start.
-- **Routines:** every routine you made in the Roborock app gets its own button.
-- **Mode, suction and water**, using the options your robot reports.
-- **History:** the last 10 days, with a timeline of each clean: rooms, pauses, bin emptying, mop washing.
-- **A map of each clean** in History, if you add the small automation below.
-- **Wear parts** with the life left. The reset buttons ask before they reset anything.
-- **Problems** reported by the robot and dock, in plain sight on the home screen.
-- Fits a wall tablet or a phone.
+## Every page
 
-![Map screen: traced rooms, mode, suction and start](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/map.png)
+The pictures show a made-up home.
 
-![History screen](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/history.png)
+### Home
+
+![Home screen](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/home.png)
+
+- **Top line:** when the last clean started, how long it took and the area it covered. Tap it for History.
+- **Name, battery and status.** **Enter** opens the map.
+- **Tiles:** *Clean all* starts a clean of the whole map. Then comes one tile for each routine you made in the
+  Roborock app; tap to run it. *Rooms*, at the end, goes to the map. Swipe the row to see them all.
+- **Message line:** problems with the robot or dock, such as a water tank that needs attention. During a clean it
+  shows the room, progress and area, and afterwards the time left to dry the mop.
+- **Wear parts:** life left for the brushes, filter, sensors and dock strainer, in orange below 40%. Tap a
+  number for its details. The round arrow resets the counter after you fit a new part, and asks first.
+- **Pause** (or **Resume**) and **Dock**.
+
+### Map: clean rooms
+
+![Room tab with two rooms picked](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/rooms.png)
+
+- **Tap the rooms you want**, on the shape or the name. Picked rooms get a white outline. Tap again to unpick.
+- **The round button** starts the clean. While the robot works, it pauses and resumes.
+- **The left button** opens the settings above it: mode, suction and water, with the options your robot reports.
+  They change the robot's own settings, as they do in the app.
+- **Show robot map** switches to the robot's own picture.
+
+The card draws this map itself, from the robot's map. If you map your home again, the shapes follow.
+
+### Map: clean everything
+
+![Full tab](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/full.png)
+
+The **Full** tab cleans every room with the current settings.
+
+### Map: routines
+
+![Routine tab](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/routines.png)
+
+The **Routine** tab has every routine from the Roborock app in one place. A routine uses the settings saved in it.
+
+### Map: while it works
+
+![The robot's own map during a clean](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/working.png)
+
+During a clean the card shows the robot's own map, with the robot and its path. **Show rooms** switches back.
+
+### History
+
+![List of cleans](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/history.png)
+
+- **Left:** total area, time and number of cleans over the robot's life.
+- **Right:** the cleans of the last 10 days. Green finished, orange was interrupted, and grey means Home Assistant
+  did not record enough to tell. Tap one to open it.
+
+### One clean
+
+![Timeline and map of one clean](https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/clean.png)
+
+- **Timeline:** when it started, which rooms it cleaned, pauses, mop washing, bin emptying and the end.
+- **Map:** the robot's map as it was after that clean. This needs
+  [a small automation](#save-a-map-of-each-clean-optional); without it you see a drawing of the robot.
+
+### On a phone
+
+<p>
+<img src="https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/phone-home.png" width="260" alt="Home screen on a phone">
+<img src="https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/phone-rooms.png" width="260" alt="Map on a phone">
+<img src="https://raw.githubusercontent.com/whoamiTM/saros-20-card/main/docs/phone-history.png" width="260" alt="History on a phone">
+</p>
+
+The same pages, stacked for a narrow screen.
 
 ## You need
 
@@ -34,11 +94,17 @@ have not been tested. If you try one, please open an issue and say how it went.
 
 ## Install
 
-[![Open this repository in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=whoamiTM&repository=saros-20-card&category=plugin)
+**Home Assistant 2026.11 or newer**
 
-- **Home Assistant 2026.11 or newer:** Settings → Marketplace → Add from link, and enter `whoamiTM/saros-20-card`.
-- **Older versions, with HACS:** HACS → ⋮ → Custom repositories, add `https://github.com/whoamiTM/saros-20-card`
-  with type **Dashboard**, then download it.
+[![Open this repository in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=whoamiTM&repository=saros-20-card&category=plugin)
+
+Use the button, or go to Settings → Marketplace → Add from link and enter `whoamiTM/saros-20-card`. Adding by link
+asks you to connect a GitHub account once.
+
+**Older versions, with HACS**
+
+HACS → ⋮ → Custom repositories: add `https://github.com/whoamiTM/saros-20-card`
+with type **Dashboard**, then download it.
 
 Reload your browser. Then edit a dashboard, choose **Add card**, and search for **Saros 20 Card**.
 

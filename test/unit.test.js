@@ -47,6 +47,8 @@ test("a traced room keeps its shape under a path and furniture", () => {
   for (const r of t.rooms) assert.equal(r.points.split(" ").length, 4, "a plain rectangle");
   assert.notEqual(t.rooms[0].rgb, t.rooms[1].rgb);
   assert.deepEqual([t.w, t.h], [56, 36]);
+  const long = traceRooms(...picture(60, 40, [[C.r1, 5, 5, 55, 11]]), [{ n: 1, area: "a" }]);
+  assert.ok(Math.abs(long.rooms[0].x - long.w / 2) < 2, "the label of a long room sits in its middle");
   assert.deepEqual([90, 270].map((d) => { const q = traceRooms(...pic, [{ n: 1, area: "a" }], d); return [q.w, q.h]; }), [[36, 56], [36, 56]]);
 });
 test("rooms 2 and 12 share a colour: with both on the map neither is guessed", () => {
