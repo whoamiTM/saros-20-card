@@ -43,6 +43,7 @@ test("offline, problems, refusals, names with markup, units", async () => {
   await b.run('set("binary_sensor.station_schmutz", "on")'); assert.match(await b.text(), /Dirty water tank/);
   await b.tap("map"); await b.run('window.refuse = "device busy"'); await b.tap("pickatelier"); await b.tap("gostart");
   assert.match(await b.text(), /refused: device busy/); await sent();
+  await b.tap("gostart"); assert.equal((await sent()).length, 1, "after a refusal it can be tried again");
   await b.run('set("vacuum.robbi", "unavailable")'); await b.tap("gonone"); await b.tap("dock"); assert.deepEqual(await sent(), []);
   assert.deepEqual([...new Set(b.seen)], ["/map.svg"], "the loaded map, not the other floor");
 });
@@ -71,7 +72,7 @@ test("rooms are traced from the map and can be tapped", async () => {
     assert.equal(await b.run('card.shadowRoot.querySelectorAll(".rooms .rm").length'), 0, "no spare buttons");
     await b.run("calls.length = 0"); await b.tap("shape17", 0.1, 0.1); // the floor itself, beside the label
     await b.tap("gostart");
-    assert.deepEqual(await sent(), [["vacuum.clean_area", "vacuum.robbi", { cleaning_area_id: ["pantry"] }]]);
+    assert.deepEqual(await sent(), [["vacuum.clean_area", "vacuum.robbi", { cleaning_area_id: ["pantry"] }]]); await b.run("ran()");
     await b.tap("pickpantry"); await b.tap("gostart"); assert.deepEqual(await sent(), [], "the label unpicks it again");
   }
   await b.size(1280, 850);

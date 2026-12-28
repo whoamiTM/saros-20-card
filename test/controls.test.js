@@ -14,6 +14,7 @@ for (const [name, w, h] of [["wide", 1280, 850], ["phone", 390, 844]]) {
     await b.open(makeHome(), makeHistory());
     assert.deepEqual(await sent(), [], "drawing sends nothing");
     await b.tap("full"); assert.deepEqual(await sent(), [["vacuum.start", "vacuum.robbi", {}]]);
+    await b.tap("full"); assert.deepEqual(await sent(), [], "a second press before the robot reacts sends nothing"); await b.run("ran()");
     await b.tap("dock"); assert.deepEqual(await sent(), [["vacuum.return_to_base", "vacuum.robbi", {}]]);
     await b.tap("routinebutton.robbi_morgen"); assert.deepEqual(await sent(), [["button.press", "button.robbi_morgen", {}]]);
     await b.tap("resetbutton.robbi_reset");
@@ -27,6 +28,8 @@ for (const [name, w, h] of [["wide", 1280, 850], ["phone", 390, 844]]) {
     await b.tap("pickpantry"); await b.tap("pickatelier"); await b.tap("pickpantry"); await b.tap("pickpantry");
     assert.deepEqual(await sent(), []);
     await b.tap("gostart"); assert.deepEqual(await sent(), [["vacuum.clean_area", "vacuum.robbi", { cleaning_area_id: ["atelier", "pantry"] }]]);
+    assert.match(await b.run('card.shadowRoot.querySelector(".go").getAttribute("aria-label")'), /Starting/);
+    await b.tap("gostart"); assert.deepEqual(await sent(), [], "nor here"); await b.run("ran()");
     await b.tap("panel"); await b.tap("modemop"); assert.deepEqual(await sent(), [["select.select_option", "select.robbi_modus", { option: "mop" }]]);
     await b.tap("fanturbo"); assert.deepEqual(await sent(), [["vacuum.set_fan_speed", "vacuum.robbi", { fan_speed: "turbo" }]]);
     await b.tap("tabFull"); await b.tap("gostart"); assert.deepEqual(await sent(), [["vacuum.start", "vacuum.robbi", {}]]);

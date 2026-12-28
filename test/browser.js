@@ -62,6 +62,7 @@ export async function launch({ files = {}, args = [] } = {}) {
       window.card = document.createElement("saros-20-card");
       card.setConfig(${JSON.stringify({ entity: "vacuum.robbi", ...config })}); card.hass = home; document.body.append(card);
       window.set = (id, state) => { const h = card.hass; card.hass = { ...h, states: { ...h.states, [id]: { ...h.states[id], state } } }; };
+      window.ran = () => { set("vacuum.robbi", "cleaning"); set("vacuum.robbi", "docked"); }; // the robot did it and is back
       await new Promise((r) => setTimeout(r, 150)); })()`);
   };
   // a real tap at the button's place on screen: an element that is covered or off screen fails

@@ -714,7 +714,11 @@ export class Saros20Card extends Base {
     // The robot turns its own pause into idle after 10 minutes, and washes its mop or
     // recharges "docked" in the middle of a job. Start then continues that same job.
     const held = !busy && (v === "paused" || (on && (v === "idle" || v === "docked")));
-    return { v, on, busy, held, offline, act: offline ? "none" : busy ? "pause" : held ? "resume" : "start" };
+    const act = offline ? "none" : busy ? "pause" : held ? "resume" : "start";
+    // Home Assistant can take half a minute to see a command take effect: until it does, or
+    // a minute has passed, do not offer the same command again.
+    if (this._sent && (this._sent.act !== act || Date.now() > this._sent.until)) this._sent = null;
+    return { v, on, busy, held, offline, act, waiting: !!this._sent };
   }
 
   _text(st, value) {
@@ -888,11 +892,11 @@ export class Saros20Card extends Base {
     }).join("");
     const top = (ic) => `<span class="top"><span class="pl">${ic}</span></span>`;
     return `<div class="app"><div class="home"><div class="lc"><div class="pic">${this._picture()}</div><div class="ctl">`
-      + this._btn("hold", (st.held ? ICON.play : ICON.pause) + (st.held ? "Resume" : "Pause"), { arg: st.held ? "resume" : "pause", off: st.act !== "pause" && st.act !== "resume" })
+      + this._btn("hold", (st.held ? ICON.play : ICON.pause) + (st.held ? "Resume" : "Pause"), { arg: st.held ? "resume" : "pause", off: st.waiting || (st.act !== "pause" && st.act !== "resume") })
       + this._btn("dock", `${ICON.dock}Dock`, { off: st.offline })
       + `</div></div><div class="rc">${this._btn("history", ICON.clock + pill + ICON.chev, { cls: "pill", label: "Cleaning history" })}`
       + `<div class="head"><div><div class="title">${esc(this._title())}</div><div class="stat">${this._statusLine()}</div></div>${this._btn("map", `Enter${ICON.chev}`, { cls: "enter" })}</div>`
-      + `<div class="row" data-keep="row">${this._btn("full", `${top(ICON.play)}<span class="nm">Clean all</span>`, { cls: "card tile n", off: st.act !== "start" })}`
+      + `<div class="row" data-keep="row">${this._btn("full", `${top(ICON.play)}<span class="nm">Clean all</span>`, { cls: "card tile n", off: st.waiting || st.act !== "start" })}`
       + this._routines().map((id, n) => this._routineTile(id, n)).join("")
       + this._btn("rooms", `${top(ICON.menu)}<span class="nm">Rooms</span>`, { cls: "card tile n" }) + "</div>"
       + `<div class="card info" role="status">${icon}<span>${info}</span></div>`
@@ -937,10 +941,10 @@ export class Saros20Card extends Base {
       panel = panel && `<div class="panel scroll" data-keep="panel">${panel}</div>`;
     }
     const start = st.act === "start";
-    const ready = !st.offline && (!start || u.tab === "Full" || (roomTab && n > 0));
+    const ready = !st.offline && !st.waiting && (!start || u.tab === "Full" || (roomTab && n > 0));
     const count = `${n} ${n === 1 ? "room" : "rooms"}`;
-    const label = st.offline ? "Offline" : st.busy ? "Pause" : st.held ? "Resume" : roomTab ? (n ? `Clean ${count}` : "Pick rooms") : u.tab === "Full" ? "Clean all" : "Pick a routine";
-    const hint = !start ? label : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap the rooms to clean" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
+    const label = st.offline ? "Offline" : st.waiting ? { start: "Starting…", pause: "Pausing…", resume: "Resuming…" }[st.act] : st.busy ? "Pause" : st.held ? "Resume" : roomTab ? (n ? `Clean ${count}` : "Pick rooms") : u.tab === "Full" ? "Clean all" : "Pick a routine";
+    const hint = !start || st.waiting ? label : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap the rooms to clean" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
     return `<div class="app"><div class="map"><div class="mh">${this._btn("home", ICON.back, { cls: "icon", label: "Back" })}<div><div class="mt">${esc(this._title())}</div><div class="ms stat">${this._statusLine()}</div></div><div class="hint">${esc(hint)}</div>${swap}</div>`
       + `<div class="mb"><div class="ml">${left}</div><div class="mr">${panel}<div class="tray"><div class="tabs" role="tablist">${tabs.map((t) => this._btn("tab", t, { cls: "tab", arg: t, attrs: `role="tab" aria-selected="${t === u.tab}"` })).join("")}</div>`
       + `<div class="ctr">${this._btn("panel", ICON.mode + esc(mode ? this._text(mode) : "Settings"), { cls: "side", attrs: `aria-expanded="${u.panel}"` })}`
@@ -1017,12 +1021,17 @@ export class Saros20Card extends Base {
   /* ---- taps ---- */
 
   _fire(type, detail) { this.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail })); }
-  async _call(domain, service, entity, data = {}, sent = "") {
+  async _call(domain, service, entity, data = {}, sent = "", act = "") {
     this._ui.msg = "";
+    if (act) {
+      this._sent = { act, until: Date.now() + 60000 };
+      setTimeout(() => this._draw(), 60100);
+      this._draw();
+    }
     try {
       await this._hass.callService(domain, service, data, { entity_id: entity });
       this._ui.msg = sent;
-    } catch (e) { this._ui.msg = `Home Assistant refused: ${e?.message || e}`; }
+    } catch (e) { if (act) this._sent = null; this._ui.msg = `Home Assistant refused: ${e?.message || e}`; }
     this._draw();
   }
 
@@ -1030,7 +1039,7 @@ export class Saros20Card extends Base {
     const b = ev.target.closest?.("[data-act]");
     if (!b || b.getAttribute("aria-disabled") === "true") return;
     const { act, arg } = b.dataset, u = this._ui, i = this._ids;
-    const vac = (service, data, sent) => this._call("vacuum", service, i.vacuum, data, sent);
+    const vac = (service, data, sent, act) => this._call("vacuum", service, i.vacuum, data, sent, act);
     const go = (screen) => { u.screen = screen; u.live = null; u.msg = ""; u.panel = false; u.open = null; };
     const st = this._state();
     switch (act) {
@@ -1061,14 +1070,14 @@ export class Saros20Card extends Base {
         return;
       }
       // These do only what the button showed: if the robot moved on since, just redraw.
-      case "full": if (st.act === "start") { vac("start", {}, "Full clean sent"); return; } break;
+      case "full": if (st.act === "start") { vac("start", {}, "Full clean sent", "start"); return; } break;
       case "hold": case "go": {
         if (st.act !== arg) break;
-        if (arg === "pause") { vac("pause"); return; }
-        if (arg === "resume") { vac("start"); return; }
-        if (u.tab === "Full") { vac("start", {}, "Full clean sent"); return; }
+        if (arg === "pause") { vac("pause", {}, "", arg); return; }
+        if (arg === "resume") { vac("start", {}, "", arg); return; }
+        if (u.tab === "Full") { vac("start", {}, "Full clean sent", "start"); return; }
         const ok = this._rooms().map((r) => r.id), areas = u.sel.filter((id) => ok.includes(id));
-        if (u.tab === "Room" && areas.length) { vac("clean_area", { cleaning_area_id: areas }, `Sent: ${areas.length} ${areas.length === 1 ? "room" : "rooms"}`); return; }
+        if (u.tab === "Room" && areas.length) { vac("clean_area", { cleaning_area_id: areas }, `Sent: ${areas.length} ${areas.length === 1 ? "room" : "rooms"}`, "start"); return; }
         break;
       }
     }
