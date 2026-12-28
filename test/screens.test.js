@@ -100,6 +100,14 @@ test("a saved map shows with its own clean only", async () => {
   assert.deepEqual(b.errors, []);
 });
 
+test("the water row stays while its state is unknown, but cannot be pressed", async () => {
+  const h = makeHome(); h.entities["select.robbi_wasser"] = { entity_id: "select.robbi_wasser", translation_key: "mop_intensity", platform: "roborock", device_id: "dev-robot" };
+  h.states["select.robbi_wasser"] = { entity_id: "select.robbi_wasser", state: "low", attributes: { options: ["low", "high"] } };
+  await b.open(h, {}); await b.tap("map"); await b.tap("panel"); await b.tap("waterhigh");
+  assert.deepEqual(await sent(), [["select.select_option", "select.robbi_wasser", { option: "high" }]]);
+  await b.run('set("select.robbi_wasser", "unknown")'); await b.tap("waterhigh"); assert.deepEqual(await sent(), []);
+});
+
 test("a routine deleted in the app gets no tile", async () => {
   await b.open(makeHome(), {});
   assert.equal(await b.run('card.shadowRoot.querySelectorAll("[data-act=routine]").length'), 2);

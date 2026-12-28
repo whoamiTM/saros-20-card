@@ -934,14 +934,14 @@ export class Saros20Card extends Base {
       if (roomTab && !rooms.length && this._roomsError) left += `<div class="note">Could not read your rooms from Home Assistant. ${this._btn("reload", "Try again")}</div>`;
       else if (roomTab && !rooms.length && this._entry) left += `<div class="note">To clean single rooms, tell Home Assistant which robot room is which area: open the vacuum, then its settings, and choose <b>Map vacuum segments to areas</b>. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;
     }
-    const mode = this._live("mode"), vac = this._s("vacuum"), water = this._live("water");
+    const mode = this._live("mode"), vac = this._s("vacuum"), water = this._s("water"); // it reads unknown on and off after a clean: keep its row
     const fans = vac?.attributes.fan_speed_list || [];
     const fanName = (o) => { try { return this._hass.formatEntityAttributeValue(vac, "fan_speed", o) || o; } catch (e) { return o; } };
     let panel = "";
     if (u.panel) {
       if (mode) panel += this._choices("Mode", mode, mode.attributes.options || [], "mode", mode.state, (o) => this._text(mode, o));
       if (fans.length) panel += this._choices("Suction", vac, fans, "fan", vac.attributes.fan_speed, fanName);
-      if (water) panel += this._choices("Water", water, water.attributes.options || [], "water", water.state, (o) => this._text(water, o));
+      if (water?.attributes.options?.length) panel += this._choices("Water", water, water.attributes.options, "water", water.state, (o) => this._text(water, o));
       panel = panel && `<div class="panel scroll" data-keep="panel">${panel}</div>`;
     }
     const start = st.act === "start";
