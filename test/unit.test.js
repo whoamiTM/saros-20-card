@@ -79,6 +79,11 @@ test("runs come out of plain recorder history", () => {
   assert.equal(old.ok, null); // older than the status history: unknown, not a guess
   assert.equal(old.events.length, 0);
 });
+test("a clean of the dock's own room still names the room", () => {
+  const at = (t) => new Date(t * 1000).toISOString(), row = (t, s) => ({ s, lu: t }), b = T0;
+  const h = { b: [row(b + 130, at(b))], e: [row(b + 130, at(b + 120))], r: [row(b - 5000, "Utility")], s: [row(b - 5000, "charging"), row(b + 30, "segment_cleaning"), row(b + 121, "returning_home")] };
+  assert.deepEqual(runsFrom(h, { begin: "b", end: "e", room: "r", status: "s" }, String)[0].steps, [{ s: 0, v: "Utility" }]);
+});
 test("finished: rule edges", () => {
   const f = (...v) => finished(v.map((x) => ({ v: x })));
   assert.equal(f("segment_mopping", "washing_the_mop", "segment_mopping", "returning_home", "charging"), true);

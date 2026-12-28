@@ -356,6 +356,10 @@ export function finished(statuses) {
 
 function roomSteps(run, rooms, statuses) {
   const inRun = rooms.filter((r) => r.t >= run.begin - 5 && r.t <= run.end);
+  // It never left the room it started in (the dock's own room): nothing changed, so nothing
+  // was logged during the run, but the last room before it is the one it cleaned.
+  const home = lastBefore(rooms, run.begin);
+  if (!inRun.length && home && statuses.some((s) => CLEANING.includes(s.v))) return [{ s: 0, v: home.v }];
   const out = [];
   let passing = [];
   inRun.forEach((r, i) => {
