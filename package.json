@@ -1,0 +1,10 @@
+{
+  "name": "saros-20-card",
+  "version": "0.1.0",
+  "description": "App-style Home Assistant dashboard card for the Roborock Saros 20",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test \"test/*.test.js\"" },
+  "engines": { "node": ">=22" }
+}
