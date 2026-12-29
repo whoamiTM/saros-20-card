@@ -12,7 +12,7 @@ test("history: list, one run, back", async () => {
   await b.size(1280, 850);
   await b.open(makeHome(), makeHistory());
   await b.tap("history");
-  assert.match(await b.text(), /3\/4, 09:00/);
+  assert.match(await b.text(), /3\/4\s+09:00/);
   await b.tap(`open${T0 + 1800}`);
   const t = await b.text();
   for (const x of ["Cleaning finished", "Atelier", "Pantry", "Paused ×1", "Bin emptied ×1", "Emptying the bin"]) assert.ok(t.includes(x), x);
@@ -106,6 +106,16 @@ test("the water row stays while its state is unknown, but cannot be pressed", as
   await b.open(h, {}); await b.tap("map"); await b.tap("panel"); await b.tap("waterhigh");
   assert.deepEqual(await sent(), [["select.select_option", "select.robbi_wasser", { option: "high" }]]);
   await b.run('set("select.robbi_wasser", "unknown")'); await b.tap("waterhigh"); assert.deepEqual(await sent(), []);
+});
+
+test("the picture: the robot by default, or the user's own", async () => {
+  const src = () => b.run('new Promise((r) => setTimeout(() => r(card.shadowRoot.querySelector("img.robot")?.getAttribute("src").slice(0, 40)), 150))');
+  await b.open(makeHome(), {}); assert.match(await src(), /^data:image\/webp/);
+  await b.open(makeHome(), {}, { image: "/map.svg" }); assert.equal(await src(), "/map.svg");
+  const pick = (id) => ({ image: { media_content_id: id, media_content_type: "image/png", metadata: {} } });
+  await b.open(makeHome(), {}, pick("/api/image/serve/abc/original")); assert.equal(await src(), "/api/image/serve/abc/original");
+  await b.open(makeHome(), {}, pick("media-source://media_source/local/robot.png")); assert.equal(await src(), "/map.svg?saved=robot.png");
+  await b.run('card.setConfig({ entity: "vacuum.robbi" })'); assert.match(await src(), /^data:image\/webp/, "clearing it brings the robot back");
 });
 
 test("a routine deleted in the app gets no tile", async () => {
