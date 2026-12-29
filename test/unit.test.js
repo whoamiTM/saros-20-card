@@ -209,7 +209,11 @@ test("names on the phone map: smaller, on more lines or without icon, but whole,
   assert.deepEqual(put(room("w", "Wohn-/Esszimmer", 0, 0, 60, 60)).w.lines, ["Wohn-/", "Esszimmer"]);
   const z = put(room("s", "Schlafzimmer", 0, 0, 60, 60)).s; assert.deepEqual([z.lines, z.size, z.icon], [["Schlafzimmer"], 8, "above"], "one word is never split");
   const l = put({ id: "l", name: "Living Room", x: 20, y: 60, loop: [[0, 0], [40, 0], [40, 100], [200, 100], [200, 160], [0, 160]] }).l; assert.ok(l.y > 100 && l.size === 10, "an L: where there is room for it");
+  const lines = (name, w, h = 80) => put(room("r", name, 0, 0, w, h)).r;
+  assert.deepEqual(lines("Kids / Play  Room", 40).lines, ["Kids /", "Play", "Room"], "three lines, odd spaces"); assert.deepEqual(lines("Garage/Werkstatt", 58).lines, ["Garage/", "Werkstatt"]);
+  assert.equal(lines("Bathroom", 45).size, 9, "no smaller than it must be");
   const o = put(room("t", "Bathroom", 100, 0, 30, 60)).t; assert.deepEqual([o.lines, o.over], [["Bathroom"], true], "a little too long: over the edge, whole");
+  const half = (w) => put(room("t", "Bathroom", 100, 0, w, 60)).t.lines.length; assert.deepEqual([half(24), half(16)], [1, 0], "at least half of a name is at home, else a button");
   // a word far too long for its room cannot be shown on the map: no lines, so the card adds a button
   const d = put(room("d", "Donaudampfschifffahrtsraum", 100, 0, 30, 60), room("k", "Kitchen", 130, 0, 150, 100)); assert.deepEqual([d.d.lines, d.d.icon, d.k.lines], [[], "above", ["Kitchen"]]);
 });

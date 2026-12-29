@@ -22,7 +22,7 @@ const smallHome = (rename = {}) => {
 };
 // what is wrong with the labels on the map, measured on the drawn page
 const badLabels = () => b.run(`(() => {
-  const root = card.shadowRoot, map = root.querySelector(".mapbox").getBoundingClientRect(), bad = [], boxes = [];
+  const root = card.shadowRoot, map = root.querySelector(".plan").getBoundingClientRect(), bad = [], boxes = [];
   for (const l of root.querySelectorAll(".lb")) {
     const name = l.textContent.trim(), r = l.getBoundingClientRect();
     for (const e of [l, ...l.querySelectorAll("*")]) if (getComputedStyle(e).overflow !== "visible" && e.scrollWidth > e.clientWidth) bad.push(name + ": cut off");
@@ -206,7 +206,30 @@ test("on a phone a name no map space can hold gets a button under the map", asyn
   assert.deepEqual(await b.run('[...card.shadowRoot.querySelectorAll(".rooms .rm")].map((e) => e.textContent)'), ["Donaudampfschifffahrtsgesellschaft"]);
   assert.deepEqual(await badLabels(), []);
   await b.run("calls.length = 0"); await b.tap("pickschlafen"); await b.tap("gostart");
-  assert.deepEqual(await sent(), [["vacuum.clean_area", "vacuum.robbi", { cleaning_area_id: ["schlafen"] }]]);
+  assert.deepEqual(await sent(), [["vacuum.clean_area", "vacuum.robbi", { cleaning_area_id: ["schlafen"] }]]); await b.run("ran()");
+  // the room keeps its icon, and a tap there reaches the floor under it
+  const icon = await b.run('(() => { const i = card.shadowRoot.querySelector(".lb.only"), r = i.getBoundingClientRect(); return [i.textContent, i.querySelectorAll(".ri").length, card.shadowRoot.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).dataset.arg]; })()');
+  assert.deepEqual(icon, ["", 1, "schlafen"]);
+  await b.tap("tabFull"); assert.deepEqual(await b.run('[".rooms .rm", ".plan [data-act]"].map((s) => card.shadowRoot.querySelectorAll(s).length)'), [0, 0], "Full: nothing to pick"); await b.tap("tabRoom");
   await b.size(1280, 850); await b.run("new Promise((r) => setTimeout(r, 200))"); // turned or resized to the wide layout: the map draws its own labels again
   assert.deepEqual(await b.run('[card.shadowRoot.querySelectorAll(".rooms .rm").length, card.shadowRoot.querySelectorAll(".lb").length]'), [0, 8]);
+});
+
+test("phone labels follow a turned map, a rename, a late font, a hidden start and a change from the wide layout", async () => {
+  const wait = () => b.run("new Promise((r) => setTimeout(r, 200))"), at = () => b.run('[...card.shadowRoot.querySelectorAll(".lb")].map((l) => l.getAttribute("style")).join()');
+  const count = () => b.run('card.shadowRoot.querySelectorAll(".lb").length');
+  await b.size(360, 780); await b.open(smallHome(), {}, { map_rotation: "90" }); await b.tap("map"); await wait();
+  assert.equal(await count(), 8); assert.deepEqual(await badLabels(), [], "turned: a tall map, narrower than its space");
+  await b.size(1280, 850); await b.open(smallHome(), {}); await b.tap("map"); await wait();
+  assert.equal(await b.run('card.shadowRoot.querySelector("[data-key=pickguest] .rn").innerHTML'), "Guest Bathroom", "wide: as it was");
+  await b.size(360, 780); await wait(); assert.deepEqual(await badLabels(), [], "from wide to phone");
+  assert.deepEqual(await b.run('(() => { const l = card.shadowRoot.querySelector("[data-key=pickguest]"); return [l.getAttribute("aria-label"), l.querySelectorAll("br").length]; })()'), ["Guest Bathroom", 1]);
+  await b.run('card.hass = { ...card.hass, areas: { ...card.hass.areas, guest: { name: "Second Guest Toilet" } } }; 0'); await wait();
+  assert.match(await b.text(), /Second/); assert.deepEqual(await badLabels(), [], "renamed");
+  const before = await at(); // a font that comes late
+  await b.run('(() => { const s = document.createElement("style"); s.textContent = "body { --ha-font-family-body: monospace }"; document.head.append(s); document.fonts.dispatchEvent(new Event("loadingdone")); })()'); await wait();
+  assert.notEqual(await at(), before); assert.deepEqual(await badLabels(), [], "after a late font");
+  await b.run('card.style.display = "none"; card._widths.clear(); card._spots = null; card._draw(); 0'); await b.run('card.style.display = ""; 0'); await wait();
+  assert.equal(await b.run("card._unseen"), false, "measured once it is seen"); assert.deepEqual(await badLabels(), [], "drawn while hidden");
+  assert.deepEqual(b.errors, []); await b.size(1280, 850);
 });
