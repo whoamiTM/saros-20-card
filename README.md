@@ -158,7 +158,7 @@ create an automation from it, and choose your robot's **Last clean end** sensor,
 
 From then on, each clean in History shows its map. The pictures are in Media → My media → saros-20-card, about
 50 KB each. Nothing deletes old ones for you. If a new clean starts within two minutes of the last one, that
-picture is skipped. This needs the `/media` folder that Home Assistant OS and Container installs have.
+picture is skipped, and so is one when Home Assistant got no new map from the robot. This needs the `/media` folder that Home Assistant OS and Container installs have.
 
 ## Good to know
 

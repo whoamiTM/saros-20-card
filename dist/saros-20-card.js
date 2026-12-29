@@ -75,9 +75,9 @@ const KINDS = {
   offline: [["error"], ["device_offline"]],
 };
 /** { kind, main: what the round button does (start | pause | resume | none), open: a clean is
- *  not finished yet, sure: whether `open` is known, detail: the status sensor can be quoted }. */
+ *  not finished yet, detail: the status sensor can be quoted }. */
 export function activity(vacuum, status, job) {
-  const open = job === "on", sure = open || job === "off";
+  const open = job === "on";
   let kind = Object.keys(KINDS).find((k) => KINDS[k][1].includes(status) && [...KINDS[k][0], "unknown"].includes(vacuum));
   const detail = !!kind;
   // no status, or one that contradicts the vacuum: the vacuum's own word
@@ -86,7 +86,7 @@ export function activity(vacuum, status, job) {
   // Start goes on with an open clean. The robot turns its own pause into idle after 10 minutes.
   const go = open ? "resume" : "start";
   const main = { working: "pause", returning: "pause", paused: "resume", idle: go, docked: go, error: go, chores: open ? "none" : "start" }[kind] || "none";
-  return { kind, main, open, sure, detail };
+  return { kind, main, open, detail };
 }
 
 const EVENT_TEXT = {
@@ -433,6 +433,10 @@ export function runsFrom(hist, ids, routineName) {
     run.events = covered ? during.map((r) => ({ s: Math.max(0, r.t - run.begin), v: r.v })) : [];
     run.cruise = during.some((r) => r.v === "patrol");
     run.ok = covered && during.length ? finished(during.filter((r) => r.t <= run.end + 90)) : null;
+    // a finished clean ends as the robot heads home. Home long before the end = it went to charge
+    // and never went on: no telling how much was done.
+    const home = during.findLast((r) => r.v === "returning_home" && r.t <= run.end + 90);
+    if (run.ok && home.t < run.end - 180) run.ok = null;
     run.steps = covered && !run.cruise ? roomSteps(run, rooms, during) : [];
   });
   return runs.reverse();
@@ -1068,10 +1072,10 @@ export class Saros20Card extends Base {
 
   /** One setting: its name, its value in blue, then icons for the usual levels and words for the rest. */
   _choices(title, st, options, act, current, label) {
-    const icons = LEVEL_ICON[act] || {}, order = Object.keys(icons), off = BAD.includes(st.state);
+    const icons = LEVEL_ICON[act] || {}, order = Object.keys(icons), blank = BAD.includes(st.state) && act !== "fan", off = blank || st.state === "unavailable"; // suction is an attribute: it is there whatever the vacuum's state
     const one = (o, body) => this._btn(act, body, { arg: o, label: label(o), attrs: `aria-pressed="${o === current}"`, off });
     const main = order.filter((o) => options.includes(o)), rest = options.filter((o) => !main.includes(o));
-    const value = off || current === undefined || current === null ? "" : `<em>${esc(label(current))}</em>`;
+    const value = off ? "<em>not reported right now</em>" : current === undefined || current === null ? "" : `<em>${esc(label(current))}</em>`;
     let body;
     if (act === "water") {
       // lowest to highest, as Home Assistant lists them: a filled track like the app's slider
@@ -1214,9 +1218,10 @@ export class Saros20Card extends Base {
     if (msg) this._quiet = setTimeout(() => { this._ui.msg = ""; this._draw(); }, 10000);
   }
   _fire(type, detail) { this.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail })); }
-  /** Home Assistant skips a target it cannot reach without an error: say so, and send nothing. */
+  /** Home Assistant skips a target it cannot reach without an error, and a routine's button never
+   *  says that the robot is offline: say so here, and send nothing. */
   _reaches(entity) {
-    if ((this._hass.states[entity]?.state ?? "unavailable") !== "unavailable") return true;
+    if ((this._hass.states[entity]?.state ?? "unavailable") !== "unavailable" && this._state().kind !== "offline") return true;
     this._say("Not sent: Home Assistant cannot reach it");
     this._draw();
     return false;
@@ -1243,8 +1248,8 @@ export class Saros20Card extends Base {
     const vac = (service, data, sent, act) => this._call("vacuum", service, i.vacuum, data, sent, act);
     const go = (screen) => { u.screen = screen; u.live = null; u.msg = ""; u.panel = false; u.open = null; };
     const st = this._state();
-    // Start goes on with an open job if there is one: only the job sensor can rule that out
-    const whole = st.sure ? "Full clean sent" : "Start sent: it goes on with an open clean, or cleans everything";
+    // no more than that: Home Assistant decides whether Start begins, goes on or sends it home
+    const whole = "Start sent";
     switch (act) {
       case "home": go("home"); break;
       case "map": go("map"); this._loadRooms(); break;

@@ -16,7 +16,7 @@ test("the home page says when a command was refused or could not be sent", async
     await b.size(w, h); await b.open(makeHome(), {});
     await b.run('window.refuse = "device busy"'); await b.tap("routinebutton.robbi_morgen");
     assert.match(await b.text(), /refused: device busy/);
-    await b.run('window.refuse = ""'); await b.tap("full"); assert.match(await b.text(), /Full clean sent/);
+    await b.run('window.refuse = ""'); await b.tap("full"); assert.match(await b.text(), /Start sent/);
   }
   await b.size(1280, 850);
 });
@@ -147,10 +147,10 @@ test("a status Home Assistant cannot place is not 'offline'", async () => {
   await b.open(makeHome({ vacuum: "unavailable" }), {}); assert.match(await b.text(), /offline/);
 });
 
-test("without a readable job sensor a start does not claim to be a full clean", async () => {
-  for (const change of [(h) => { delete h.entities["binary_sensor.robbi_reinigung"]; delete h.states["binary_sensor.robbi_reinigung"]; }, (h) => { h.states["binary_sensor.robbi_reinigung"].state = "unknown"; }]) {
-    const h = makeHome(); change(h); await b.open(h, {}); await b.tap("full");
-    assert.match(await b.text(), /Start sent/); assert.doesNotMatch(await b.text(), /Full clean sent/);
+test("Start claims no more than that it was sent: Home Assistant may turn it into 'go home' or 'go on'", async () => {
+  for (const [opts, change] of [[{ vacuum: "error" }, () => {}], [{}, (h) => { h.states["binary_sensor.robbi_reinigung"].state = "unknown"; }]]) {
+    const h = makeHome(opts); change(h); await b.open(h, {}); await b.tap("full");
+    assert.match(await b.text(), /Start sent/); assert.doesNotMatch(await b.text(), /[Ff]ull clean/);
   }
 });
 
@@ -217,4 +217,24 @@ test("a reset that cannot reach the robot says so and asks nothing", async () =>
   const h = makeHome(); h.states["button.robbi_reset"].state = "unavailable";
   await b.open(h, {}); await b.tap("resetbutton.robbi_reset");
   assert.deepEqual(await b.run("fired.map((f) => f[0])"), []); assert.match(await b.text(), /Not sent: Home Assistant cannot reach it/);
+});
+
+test("suction can be set while Home Assistant has no vacuum state for what it does", async () => {
+  const h = makeHome({ vacuum: "unknown", job: "on" }); h.states["sensor.robbi_zustand"].state = "segment_mopping";
+  await b.open(h, {}); await b.tap("map"); await b.tap("panel"); await all();
+  assert.equal(await b.run('[...card.shadowRoot.querySelectorAll("[data-act=fan]")].find((e) => e.getAttribute("aria-pressed") === "true")?.dataset.arg'), "balanced");
+  await b.tap("fanturbo"); assert.deepEqual(await sent(), [["vacuum.set_fan_speed", "vacuum.robbi", { fan_speed: "turbo" }]]);
+});
+
+test("a setting the robot does not report says so", async () => {
+  const h = makeHome(); h.states["select.robbi_weg"].state = "unknown";
+  await b.open(h, {}); await b.tap("map"); await b.tap("panel"); assert.match(await b.text(), /Route\s*not reported right now/);
+});
+
+test("nothing is sent or called sent while the robot is offline, routines and resets included", async () => {
+  for (const change of [(h) => { h.states["vacuum.robbi"].state = "unavailable"; }, (h) => { h.states["vacuum.robbi"].state = "error"; h.states["sensor.robbi_zustand"].state = "device_offline"; }]) {
+    const h = makeHome(); change(h); await b.open(h, {}); await all();
+    await b.tap("routinebutton.robbi_morgen"); assert.deepEqual(await sent(), []); assert.match(await b.text(), /Not sent: /);
+    await b.tap("resetbutton.robbi_reset"); assert.equal(await b.run("fired.length"), 0);
+  }
 });

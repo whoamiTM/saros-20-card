@@ -57,12 +57,14 @@ actions:
     entity_id: !input cleaning
     state: "off"
   - variables:
-      # the floor just cleaned = the map updated last. A reload stamps all maps alike: then it
+      # the floor just cleaned = the map updated last, and not before the clean was ending: Home
+      # Assistant keeps an old picture without a word when it cannot fetch a new one. A reload stamps all maps alike: then it
       # could be any of them, and no picture is better than the wrong one.
       map: >
         {% set seen = expand(maps) | rejectattr('state', 'in', ['unknown', 'unavailable'])
            | sort(attribute='state', reverse=true) | list %}
-        {{ seen[0].entity_id if seen and (seen | length == 1 or seen[0].state != seen[1].state) else '' }}
+        {{ seen[0].entity_id if seen and (seen | length == 1 or seen[0].state != seen[1].state)
+           and as_timestamp(seen[0].state, 0) >= end - 120 else '' }}
   - condition: template
     value_template: "{{ map != '' }}"
   - action: image.snapshot

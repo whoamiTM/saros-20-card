@@ -133,6 +133,12 @@ test("a clean of the dock's own room still names the room", () => {
   const h = { b: [row(b + 130, at(b))], e: [row(b + 130, at(b + 120))], r: [row(b - 5000, "Utility")], s: [row(b - 5000, "charging"), row(b + 30, "segment_cleaning"), row(b + 121, "returning_home")] };
   assert.deepEqual(runsFrom(h, { begin: "b", end: "e", room: "r", status: "s" }, String)[0].steps, [{ s: 0, v: "Utility" }]);
 });
+test("a robot that went home to charge long before the clean ended is not called finished", () => {
+  const at = (t) => new Date((T0 + t) * 1000).toISOString(), row = (t, s) => ({ s, lu: T0 + t });
+  const ok = (home, end) => runsFrom({ b: [row(end + 1, at(0))], e: [row(end + 1, at(end))], s: [row(-9000, "charging"), row(5, "segment_cleaning"), row(home, "returning_home"), row(home + 60, "charging")] }, { begin: "b", end: "e", status: "s" }, String)[0].ok;
+  assert.equal(ok(1000, 4000), null, "docked at 1000 s, given up at 4000 s");
+  assert.equal(ok(4002, 4000), true); assert.equal(ok(3950, 4000), true);
+});
 test("finished: rule edges", () => {
   const f = (...v) => finished(v.map((x) => ({ v: x })));
   assert.equal(f("segment_mopping", "washing_the_mop", "segment_mopping", "returning_home", "charging"), true);
@@ -152,7 +158,7 @@ test("every status has a meaning, and a button that fits it", () => {
   for (const [status, vacuum] of Object.entries(CORE)) {
     const [on, off, blank] = ["on", "off", undefined].map((job) => activity(vacuum, status, job));
     assert.notEqual(off.kind, "unknown", status); assert.equal(off.detail, true, status);
-    if (["idle", "docked", "error"].includes(off.kind)) assert.deepEqual([on.main, off.main, blank.main, blank.sure], ["resume", "start", "start", false], status);
+    if (["idle", "docked", "error"].includes(off.kind)) assert.deepEqual([on.main, off.main, blank.main], ["resume", "start", "start"], status);
   }
   const main = (status, job = "off") => activity(CORE[status], status, job).main;
   for (const x of ["segment_cleaning", "patrol", "segment_mopping", "returning_home", "going_to_wash_the_mop"]) assert.equal(main(x), "pause", x);
