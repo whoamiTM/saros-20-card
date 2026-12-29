@@ -299,3 +299,9 @@ test("a clean that ends while History is open appears in it", async () => {
   const asked = (await all()).map((c) => c[1]); assert.ok(asked.includes("media_source/browse_media"), "its map is looked for too");
   await b.tap("home"); await b.run(`set("sensor.robbi_ende", "${iso(t + 700)}"); 0`); await wait(450); assert.deepEqual(await all(), [], "not while History is closed");
 });
+
+test("Dock during the check of the rooms cancels the clean", async () => {
+  await b.open(makeHome(), {}); await b.tap("map"); await wait(200); await b.tap("pickatelier"); await all();
+  await b.run("window.slow = new Promise((r) => setTimeout(r, 600)); 0"); await b.tap("gostart"); await b.tap("dock"); await wait(800);
+  assert.deepEqual(await sent(), [["vacuum.return_to_base", "vacuum.robbi", {}]]);
+});

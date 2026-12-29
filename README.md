@@ -62,6 +62,7 @@ room appears once you have given it an area (see [Good to know](#good-to-know)).
 
 Tap the button left of the round one: **vacuum or mop**, **suction**, **water** and **route**, with the options your
 robot reports. They change the robot's own settings, as they do in the app.
+Vacuum or mop needs Home Assistant 2026.8; before that the choice is not there.
 
 ### Routines
 
@@ -124,7 +125,8 @@ have not been tested. If you try one, please open an issue and say how it went.
 [![Open this repository in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=whoamiTM&repository=saros-20-card&category=plugin)
 
 Use the button, or go to Settings → Marketplace → Add from link and enter `whoamiTM/saros-20-card`. Adding by link
-asks you to connect a GitHub account once.
+asks you to connect a GitHub account once. On the page of the card, select **Install**, and **Install** again to confirm.
+If you manage dashboard resources in YAML, add the resource that the dialog shows.
 
 **Older versions, with HACS**
 
@@ -174,7 +176,8 @@ When two such rooms are on one map the card does not guess: both get a button un
 does not tell Home Assistant about rooms without a name, so the card can take one for a named room of the same
 colour.
 
-**Changed rooms or the map in the Roborock app?** Do **Map vacuum segments to areas** again. The robot can give a
+**Changed rooms or the map in the Roborock app?** Reload the Roborock integration, so Home Assistant sees the change,
+then do **Map vacuum segments to areas** again. The robot can give a
 room's number to another room. The card leaves out rooms whose name changed since you matched them, and says so.
 
 **Where is the robot?** While it works, the map screen shows the robot's own picture with its path. The button

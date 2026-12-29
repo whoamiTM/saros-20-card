@@ -76,6 +76,7 @@ for what, got, want in [
     ("a short clean came and went during the wait: nothing, the map is that one's", run(JUST, idle=50, ground="2030-03-04T10:01:15+00:00"), None),
     ("an old clean coming back after a restart: nothing", run("2030-03-04T09:00:00+00:00"), None),
     ("not a time: nothing", run("garbage"), None),
+    ("cleans close together do not wait for each other's two minutes", bp["mode"], "parallel"),
     ("not fired by unknown or unavailable", bp["triggers"], [{"trigger": "state", "entity_id": "sensor.end", "not_to": ["unknown", "unavailable"]}]),
 ]:
     ok = got == want

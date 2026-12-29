@@ -1258,6 +1258,7 @@ export class Saros20Card extends Base {
     return false;
   }
   async _call(domain, service, entity, data = {}, sent = "", act = "") {
+    this._checking = null;
     this._ui.msg = "";
     if (!this._reaches(entity)) return;
     if (act) {
@@ -1276,9 +1277,10 @@ export class Saros20Card extends Base {
   async _cleanRooms(areas) {
     if (this._checking || !this._reaches(this._ids.vacuum)) return;
     const entity = this._config.entity;
-    this._checking = true;
+    const mine = (this._checking = {});
     await this._loadRooms();
-    this._checking = false;
+    if (this._checking !== mine) return; // another command was given meanwhile: that one counts
+    this._checking = null;
     if (entity !== this._config.entity) return;
     const ok = this._rooms().map((r) => r.id);
     if (this._roomsError) this._say("Not sent: could not check your rooms with the robot. Try again");

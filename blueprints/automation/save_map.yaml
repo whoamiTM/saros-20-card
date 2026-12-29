@@ -36,7 +36,7 @@ blueprint:
           filter:
             - integration: roborock
               domain: image
-mode: queued
+mode: parallel
 max: 5
 triggers:
   - trigger: state
