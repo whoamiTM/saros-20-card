@@ -283,3 +283,19 @@ test("rooms are checked with the robot at the moment of sending, not when the pa
   const [e] = await start('const w = home.callWS; home.callWS = async (m) => { const r = await w(m); set("vacuum.robbi", "cleaning"); return r; }');
   assert.deepEqual(e, [], "it started on something else during the check");
 });
+
+test("saved maps that cannot be listed are not passed off as none saved", async () => {
+  for (const [shotsError, says] of [[{ code: "unauthorized" }, true], [undefined, false]]) {
+    await b.open({ ...makeHome(), shotsError }, makeHistory()); await b.tap("history"); await wait(100); await b.tap(`open${T0 + 1800}`); await wait(100);
+    assert.equal(/saved map could not be loaded/i.test(await b.text()), says);
+  }
+});
+
+test("a clean that ends while History is open appears in it", async () => {
+  await b.open(makeHome(), makeHistory()); await b.run('customElements.get("saros-20-card").LATER = [50, 300]; 0'); await b.tap("history"); await wait(100); await all();
+  const n = () => b.run('card.shadowRoot.querySelectorAll(".run").length'), before = await n(), t = T0 + 2 * 86400, iso = (s) => new Date(s * 1000).toISOString();
+  await b.run(`history_["sensor.robbi_beginn"].push({ s: "${iso(t)}", lu: ${t + 601} }); history_["sensor.robbi_ende"].push({ s: "${iso(t + 600)}", lu: ${t + 601} }); set("sensor.robbi_ende", "${iso(t + 600)}"); 0`);
+  await wait(500); assert.equal(await n(), before + 1);
+  const asked = (await all()).map((c) => c[1]); assert.ok(asked.includes("media_source/browse_media"), "its map is looked for too");
+  await b.tap("home"); await b.run(`set("sensor.robbi_ende", "${iso(t + 700)}"); 0`); await wait(450); assert.deepEqual(await all(), [], "not while History is closed");
+});

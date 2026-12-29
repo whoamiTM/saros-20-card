@@ -189,7 +189,8 @@ settings saved in the routine.
 
 **History** is read from Home Assistant's recorder. If you keep fewer than 10 days, or exclude the robot's
 sensors, you see less. A clean started from the Roborock app shows as "Clean", because Home Assistant is not
-told which routine the app started. Pressing Dock in the middle of a clean can show it as finished.
+told which routine the app started. Pressing Dock in the middle of a clean can show it as finished. A
+routine that failed to start can lend its name to a clean you start within the next two minutes.
 
 **Not in the card:** zones, the camera, map editing, schedules and the number of passes. Use the Roborock app for those.
 

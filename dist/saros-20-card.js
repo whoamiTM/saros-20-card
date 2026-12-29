@@ -729,6 +729,9 @@ export class Saros20Card extends Base {
     this._up = () => { if (this._down) setTimeout(() => { this._down = false; this._draw(); }, 0); };
   }
 
+  // History after a clean: once the recorder has it, and once the blueprint has saved its map
+  static LATER = [15000, 150000];
+
   static getConfigForm() {
     return {
       schema: [
@@ -769,6 +772,11 @@ export class Saros20Card extends Base {
     const registry = !old || old.entities !== hass.entities || old.devices !== hass.devices;
     if (registry || !this._ids) this._ids = resolve(hass, this._config.entity);
     if (registry || old.areas !== hass.areas || this._watch().some((id) => old.states[id] !== hass.states[id])) this._draw();
+    const end = hass.states[this._ids.end]?.state;
+    if (old && end !== old.states[this._ids.end]?.state && !BAD.includes(end)) { // a clean was recorded
+      this._runsAt = 0;
+      for (const ms of Saros20Card.LATER) setTimeout(() => { if (this.isConnected && this._ui.screen === "history") { this._runsAt = 0; this._loadRuns(); this._loadShots(); } }, ms);
+    }
     const floor = hass.states[this._ids.selectedMap]?.state;
     if (this._ids.ok && (this._entry === undefined || floor !== this._floor)) { this._floor = floor; this._loadRooms(); }
   }
@@ -837,16 +845,18 @@ export class Saros20Card extends Base {
     this._draw();
   }
 
-  /** Which cleans have a saved map picture (see blueprints/). No folder = none saved. */
+  /** Which cleans have a saved map picture (see blueprints/). No folder = none saved; null = no
+   *  telling. */
   async _loadShots() {
     try {
       const dir = await this._hass.callWS({ type: "media_source/browse_media", media_content_id: SHOTS });
       this._shots = Object.fromEntries((dir.children || []).map((c) => [String(c.media_content_id).split("/").pop().replace(/\.png$/, ""), { id: c.media_content_id }]));
-    } catch (e) { this._shots = {}; }
+    } catch (e) { this._shots = ["browse_media_failed", "unknown_command"].includes(e?.code) ? {} : null; }
     this._draw();
   }
   /** Its address; undefined = there is none, or not yet; null = it could not be loaded. */
   _shotOf(run) {
+    if (this._shots === null) return null;
     const shot = this._shots?.[run.end];
     if (!shot) return undefined;
     if (!shot.asked) {
@@ -1037,7 +1047,11 @@ export class Saros20Card extends Base {
     if (String(id).startsWith("media-source://")) {
       if (this._pic?.id !== id) {
         const pic = (this._pic = { id, src: "" });
-        this._hass.callWS({ type: "media_source/resolve_media", media_content_id: id, expires: 604800 }).then((x) => { pic.src = x.url; this._draw(); }, () => { pic.src = PHOTO; this._draw(); });
+        // Loaded once and kept: the address dies after a day or a restart, and Home Assistant
+        // counts asking for a dead one as a failed login.
+        this._hass.callWS({ type: "media_source/resolve_media", media_content_id: id })
+          .then((x) => fetch(x.url)).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+          .then((data) => { pic.src = URL.createObjectURL(data); }, () => { pic.src = PHOTO; }).then(() => this._draw());
       }
       src = this._pic.src;
     }

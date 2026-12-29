@@ -55,7 +55,7 @@ export async function launch({ files = {}, args = [] } = {}) {
       home.formatEntityState = (s, v) => nice(v ?? s.state); home.formatEntityAttributeValue = (s, a, v) => nice(v);
       home.callService = async (d, s, data, target) => { calls.push([d + "." + s, target.entity_id, data]); if (window.hold) await window.hold; if (window.refuse) throw new Error(window.refuse); };
       home.callWS = async (m) => { calls.push(["ws", m.type, m]); if (window.slow) await window.slow; if (m.type.startsWith("history")) return window.history_;
-        if (m.type === "media_source/browse_media") { if (!home.shots) throw new Error("no such folder"); return { children: home.shots.map((n) => ({ title: n, media_content_id: m.media_content_id + "/" + n })) }; }
+        if (m.type === "media_source/browse_media") { if (!home.shots) throw (home.shotsError || { code: "browse_media_failed", message: "Path does not exist." }); return { children: home.shots.map((n) => ({ title: n, media_content_id: m.media_content_id + "/" + n })) }; }
         if (m.type === "media_source/resolve_media") return { url: "/map.svg?saved=" + m.media_content_id.split("/").pop() };
         if (m.type === "call_service" && m.service === "get_maps") { if (!home.maps) throw new Error("no such service"); return { response: { [m.target.entity_id]: { maps: home.maps } } }; }
         if (m.type === "config/entity_registry/get_entries") return Object.fromEntries(m.entity_ids.map((id) => [id, id.startsWith("vacuum.") ? home.entry : { original_name: home.names?.[id] }]));

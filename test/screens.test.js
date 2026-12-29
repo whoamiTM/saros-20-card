@@ -122,7 +122,11 @@ test("the picture: the robot by default, or the user's own", async () => {
   await b.open(makeHome(), {}, { image: "/map.svg" }); assert.equal(await src(), "/map.svg");
   const pick = (id) => ({ image: { media_content_id: id, media_content_type: "image/png", metadata: {} } });
   await b.open(makeHome(), {}, pick("/api/image/serve/abc/original")); assert.equal(await src(), "/api/image/serve/abc/original");
-  await b.open(makeHome(), {}, pick("media-source://media_source/local/robot.png")); assert.equal(await src(), "/map.svg?saved=robot.png");
+  await b.open(makeHome(), {}, pick("media-source://media_source/local/robot.png")); assert.match(await src(), /^blob:/);
+  b.seen.length = 0; await b.run('set("vacuum.robbi", "unavailable"); set("vacuum.robbi", "docked"); 0'); await b.tap("map"); await b.tap("home"); assert.match(await src(), /^blob:/);
+  // its address stops working after a day or a restart, and Home Assistant counts a late request as a failed login
+  assert.equal(await b.run('performance.getEntriesByType("resource").filter((e) => /saved=robot/.test(e.name)).length'), 1, "asked for once, then kept");
+  await b.open(makeHome(), {}, pick("media-source://media_source/local/gone.png")); await b.run('home.callWS = async () => ({ url: "/missing.png" }); card._pic = null; card._html = ""; card._draw(); 0'); assert.match(await src(), /^data:image\/webp/, "a picture that is gone: the robot");
   await b.run('card.setConfig({ entity: "vacuum.robbi" })'); assert.match(await src(), /^data:image\/webp/, "clearing it brings the robot back");
 });
 
