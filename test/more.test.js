@@ -238,3 +238,41 @@ test("nothing is sent or called sent while the robot is offline, routines and re
     await b.tap("resetbutton.robbi_reset"); assert.equal(await b.run("fired.length"), 0);
   }
 });
+
+test("rooms changed in the Roborock app since they were matched: the card says what to do", async () => {
+  const h = makeHome(); h.maps[0].rooms = { 16: "P", 17: "A" };
+  await b.open(h, {}); await b.tap("map"); await wait(200);
+  assert.equal(await b.run('card.shadowRoot.querySelectorAll("[data-act=pick]").length'), 0);
+  assert.match(await b.text(), /2 rooms changed in the Roborock app.*Map vacuum segments to areas/s);
+});
+
+test("a problem sensor that cannot be read earns no green tick", async () => {
+  for (const id of ["sensor.station_fehler", "sensor.robbi_fehler"]) {
+    const h = makeHome(); h.states[id].state = "unknown"; await b.open(h, {});
+    assert.doesNotMatch(await b.text(), /No problems reported|Ready/); assert.match(await b.text(), /Cannot tell whether there is a problem/);
+  }
+});
+
+test("a mode the robot does not report keeps its row and says so", async () => {
+  const h = makeHome(); h.states["select.robbi_modus"].state = "unknown";
+  await b.open(h, {}); await b.tap("map"); await b.tap("panel"); assert.match(await b.text(), /Mode\s*not reported right now/);
+});
+
+test("a map picture that does not load is a message, not a broken image", async () => {
+  const h = makeHome(); h.states["image.robbi_eg"].attributes.entity_picture = "/missing.png";
+  await b.open(h, {}); await b.tap("map"); await wait(250);
+  assert.equal(await b.run('card.shadowRoot.querySelectorAll(".mapbox img").length'), 0); assert.match(await b.text(), /map could not be loaded/);
+  assert.deepEqual(await b.run('[...card.shadowRoot.querySelectorAll(".rooms [data-act=pick]")].map((e) => e.dataset.arg)'), ["atelier", "pantry"], "the rooms are buttons");
+  const t = Math.round(T0 + 1800), g = { ...makeHome(), shots: [`${t}.png`] }; await b.open(g, makeHistory());
+  await b.run('(() => { const ws = home.callWS; home.callWS = async (m) => m.type === "media_source/resolve_media" ? { url: "/missing.png" } : ws(m); })()');
+  await b.tap("history"); await wait(150); await b.tap(`open${t}`); await wait(250);
+  assert.match(await b.text(), /saved map could not be loaded/i);
+  await b.size(390, 844); await wait(150); assert.match(await b.text(), /saved map could not be loaded/i, "on a phone too"); await b.size(1280, 850);
+});
+
+test("a map renamed in the app: the card says to reload, not that there is no map", async () => {
+  const h = makeHome(); h.maps = [{ ...h.maps[0], name: "Home" }]; h.states["select.robbi_karte"].state = "Home";
+  delete h.states["image.robbi_og"]; delete h.entities["image.robbi_og"];
+  await b.open(h, {}); await b.tap("map"); await wait(200);
+  assert.match(await b.text(), /Reload the Roborock integration/); assert.doesNotMatch(await b.text(), /No map from the robot yet/);
+});

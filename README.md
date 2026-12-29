@@ -171,7 +171,10 @@ When two such rooms are on one map the card does not guess: both get a button un
 
 **The wrong name on a shape?** Give every room a name in the Roborock app, then open the map again. The robot
 does not tell Home Assistant about rooms without a name, so the card can take one for a named room of the same
-colour. A tap always cleans the room whose name you see.
+colour.
+
+**Changed rooms or the map in the Roborock app?** Do **Map vacuum segments to areas** again. The robot can give a
+room's number to another room. The card leaves out rooms whose name changed since you matched them, and says so.
 
 **Where is the robot?** While it works, the map screen shows the robot's own picture with its path. The button
 at the top switches between that and your rooms.

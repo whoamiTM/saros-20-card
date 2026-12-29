@@ -151,7 +151,7 @@ const called = (list, name, nameOf) => {
 function floorOf(entry, maps, mapName) {
   if (maps) {
     const m = called(maps, mapName, (x) => x.name || `Map ${x.flag}`);
-    return !m ? null : { flag: String(m.flag), rooms: new Set(Object.keys(m.rooms || {}).map(Number)) };
+    return !m ? null : { flag: String(m.flag), rooms: new Set(Object.keys(m.rooms || {}).map(Number)), names: m.rooms || {} };
   }
   const opt = entry?.options?.vacuum || {}, flagOf = (seg) => String(seg).split("_")[0];
   const floors = new Map((opt.last_seen_segments || []).map((x) => [`${flagOf(x.id)}|${x.group || `Map ${flagOf(x.id)}`}`, x]));
@@ -159,25 +159,38 @@ function floorOf(entry, maps, mapName) {
   return seg ? { flag: flagOf(seg.id), rooms: null } : null;
 }
 
-/** The rooms that can be cleaned: areas mapped to rooms of the loaded floor. The robot silently
+/** Which area is which room number of the loaded floor: { of: { area: [numbers] }, changed: [areas] }.
+ *  The robot can give a number to another room when its map is changed in the app, and Home
+ *  Assistant would then clean that one. So an area counts only while its rooms still have the
+ *  names they had when the user matched them. */
+function matched(entry, floor) {
+  const opt = entry?.options?.vacuum || {}, was = Object.fromEntries((opt.last_seen_segments || []).map((x) => [x.id, x.name]));
+  const of = {}, changed = [];
+  for (const [area, segs] of Object.entries(opt.area_mapping || {})) {
+    const here = (segs || []).map((x) => String(x).split("_")).filter(([flag, n]) => flag === floor.flag && (!floor.rooms || floor.rooms.has(Number(n)))).map((x) => Number(x[1]));
+    if (!here.length) continue;
+    if (here.some((n) => { const a = was[`${floor.flag}_${n}`], b = floor.names?.[n]; return a && b && a !== b; })) changed.push(area);
+    else of[area] = here;
+  }
+  return { of, changed };
+}
+
+/** The rooms that can be cleaned: areas matched to rooms of the loaded floor. The robot silently
  *  ignores rooms of another floor, so without a certain floor there are none. */
 export function roomsFrom(hass, entry, maps, mapName) {
   const floor = floorOf(entry, maps, mapName);
-  if (!floor) return [];
-  const here = (seg) => { const [flag, n] = String(seg).split("_"); return flag === floor.flag && (!floor.rooms || floor.rooms.has(Number(n))); };
-  return Object.entries(entry?.options?.vacuum?.area_mapping || {})
-    .filter(([, segs]) => segs?.some(here))
-    .map(([id]) => ({ id, name: hass.areas?.[id]?.name || id }))
+  return !floor ? [] : Object.keys(matched(entry, floor).of)
+    .map((id) => ({ id, name: hass.areas?.[id]?.name || id }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Every room number on the loaded floor, each with the area it is mapped to (if any). Empty when
+/** Every room number on the loaded floor, each with the area it is matched to (if any). Empty when
  *  the robot's own list is missing: a stale list could put a name on the wrong shape. */
 export function segmentsFrom(entry, maps, mapName) {
   const floor = floorOf(entry, maps, mapName), area = {};
   if (!floor?.rooms) return [];
-  for (const [id, segs] of Object.entries(entry?.options?.vacuum?.area_mapping || {})) for (const x of segs || []) area[x] = id;
-  return [...floor.rooms].map((n) => ({ n, area: area[`${floor.flag}_${n}`] }));
+  for (const [id, numbers] of Object.entries(matched(entry, floor).of)) for (const n of numbers) area[n] = id;
+  return [...floor.rooms].map((n) => ({ n, area: area[n] }));
 }
 
 /* ------------------------------------------------------------ map tracing */
@@ -840,14 +853,15 @@ export class Saros20Card extends Base {
     } catch (e) { this._shots = {}; }
     this._draw();
   }
+  /** Its address; undefined = there is none, or not yet; null = it could not be loaded. */
   _shotOf(run) {
     const shot = this._shots?.[run.end];
-    if (!shot) return null;
+    if (!shot) return undefined;
     if (!shot.asked) {
       shot.asked = true;
-      this._hass.callWS({ type: "media_source/resolve_media", media_content_id: shot.id }).then((r) => { shot.url = r.url; this._draw(); }, () => {});
+      this._hass.callWS({ type: "media_source/resolve_media", media_content_id: shot.id }).then((r) => { shot.url = r.url; this._draw(); }, () => { shot.failed = true; this._draw(); });
     }
-    return shot.url ? this._picOf(`shot${run.end}`, shot.url) : null;
+    return shot.failed ? null : shot.url ? this._picOf(`shot${run.end}`, shot.url) : undefined;
   }
 
   _state() {
@@ -901,15 +915,22 @@ export class Saros20Card extends Base {
   _mins(v) { return v * (HOURS[this._s("time")?.attributes.unit_of_measurement] ?? HOURS.min) * 60; }
 
   _rooms() { return this._entry ? roomsFrom(this._hass, this._entry, this._maps, this._s("selectedMap")?.state) : []; }
+  _mapId() { return called(this._ids.maps, this._s("selectedMap")?.state, (m) => this._names?.[m] ?? this._short(m)); }
   _mapUrl() {
-    const { maps } = this._ids, now = this._s("selectedMap")?.state;
-    const id = called(maps, now, (m) => this._names?.[m] ?? this._short(m));
+    const id = this._mapId();
     const s = id && this._hass.states[id];
     if (!s || s.state === "unavailable" || !s.attributes.entity_picture) return null;
     const url = s.attributes.entity_picture;
     return `${url}${url.includes("?") ? "&" : "?"}state=${encodeURIComponent(s.state)}`;
   }
-  /** make(picture), worked out once per key. Until it is ready: the slot's previous result. */
+  _noMap() {
+    const { maps } = this._ids, id = this._mapId();
+    if (id || !maps.length) return "No map from the robot yet.";
+    return maps.length > 1 ? "Cannot tell which floor the robot has loaded, so its map is not shown. Renamed a map in the app? Reload the Roborock integration."
+      : "Home Assistant's map picture has another name than the map the robot has loaded. Reload the Roborock integration.";
+  }
+  /** make(picture), worked out once per key. Until it is ready: the slot's previous result.
+   *  null = the picture did not load; fallback = it loaded, but make() failed. */
   _work(slot, key, url, make, fallback) {
     this._made = this._made || {};
     const old = this._made[slot];
@@ -917,7 +938,7 @@ export class Saros20Card extends Base {
       const job = (this._made[slot] = { key, value: old?.value });
       const done = (v) => { job.value = v; if (this._made?.[slot] === job) this._draw(); };
       const img = new Image();
-      img.onerror = () => done(fallback);
+      img.onerror = () => done(null);
       img.onload = () => { try { done(make(img)); } catch (e) { done(fallback); } };
       img.src = url;
     }
@@ -1012,7 +1033,8 @@ export class Saros20Card extends Base {
     if (doing) return [ICON.clock, esc(doing)];
     const dry = this._live("drying");
     if (num(dry) > 0) return [ICON.clock, `Drying the mop · ${esc(this._text(dry))} left`];
-    // only what the error sensor itself says earns the green tick
+    // only what the error sensors themselves say earns the green tick
+    if (["vacuumError", "dockError"].some((k) => this._ids[k] && !this._live(k))) return [ICON.warn, "Cannot tell whether there is a problem: Home Assistant has no reading"];
     return this._live("vacuumError") ? [ICON.ok, "No problems reported"] : [ICON.clock, "Ready"];
   }
 
@@ -1083,7 +1105,7 @@ export class Saros20Card extends Base {
       body = `<div class="track">${options.map((o, k) => this._btn(act, k === at ? "<i></i>" : "", { cls: k <= at ? "in" : "", arg: o, label: label(o), attrs: `aria-pressed="${o === current}" title="${esc(label(o))}"`, off })).join("")}</div>`;
     } else if (act === "mode") body = `<div class="modes scroll">${options.map((o) => one(o, esc(label(o)))).join("")}</div>`;
     else body = (main.length ? `<div class="seg">${main.map((o) => one(o, icons[o])).join("")}</div>` : "") + (rest.length ? `<div class="more">${rest.map((o) => one(o, esc(label(o)))).join("")}</div>` : "");
-    return `<div class="set ${act}">${act === "mode" ? "" : `<div class="gl">${title}${value}</div>`}${body}</div>`;
+    return `<div class="set ${act}">${act === "mode" && !off ? "" : `<div class="gl">${title}${value}</div>`}${body}</div>`;
   }
 
   _mapScreen() {
@@ -1100,23 +1122,25 @@ export class Saros20Card extends Base {
       const live = u.live ?? (st.main === "pause" || st.main === "resume" || st.open);
       const plan = live ? null : this._plan(url);
       const pic = plan === null ? this._picOf(`map ${this._s("selectedMap")?.state}`, url) : null;
-      const shown = plan ? this._planView(plan, rooms, picked, roomTab) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? "" : `<div class="note">${i.maps.length > 1 ? "Cannot tell which floor the robot has loaded, so its map is not shown." : "No map from the robot yet."}</div>`;
+      const shown = plan ? this._planView(plan, rooms, picked, roomTab) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? (pic === null && plan === null ? '<div class="note">The robot\'s map could not be loaded.</div>' : "") : `<div class="note">${this._noMap()}</div>`;
       swap = url && (plan || live) ? this._btn("live", `<span>${live ? "Show rooms" : "Show robot map"}</span>${svg(18, '<path d="M3 6.5L9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>')}`, { cls: "swap", arg: live ? "" : "1", label: live ? "Show rooms" : "Show robot map" }) : "";
       left = `<div class="mapbox">${shown}</div>`;
       // rooms that have no shape to tap get a button
       const chips = plan === undefined ? [] : rooms.filter((r) => !plan?.rooms.some((x) => x.area === r.id));
       if (roomTab && chips.length) left += `<div class="rooms scroll" data-keep="rooms">${chips.map((r) => this._btn("pick", esc(r.name), { cls: "rm", arg: r.id, attrs: `aria-pressed="${picked.includes(r.id)}"` })).join("")}</div>`;
-      if (roomTab && !rooms.length && this._roomsError) left += `<div class="note">Could not read your rooms from Home Assistant. ${this._btn("reload", "Try again")}</div>`;
+      const floor = roomTab && floorOf(this._entry, this._maps, this._s("selectedMap")?.state), changed = floor ? matched(this._entry, floor).changed.length : 0;
+      if (changed) left += `<div class="note">${changed} ${changed === 1 ? "room" : "rooms"} changed in the Roborock app since you matched them, and may be another room now. Open the vacuum, then its settings, and do <b>Map vacuum segments to areas</b> again. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;
+      else if (roomTab && !rooms.length && this._roomsError) left += `<div class="note">Could not read your rooms from Home Assistant. ${this._btn("reload", "Try again")}</div>`;
       else if (roomTab && !rooms.length && this._entry && !floorOf(this._entry, this._maps, this._s("selectedMap")?.state) && Object.keys(this._entry.options?.vacuum?.area_mapping || {}).length) left += '<div class="note">Cannot tell which floor the robot has loaded, so no rooms are offered. A full clean still works.</div>';
       else if (roomTab && !rooms.length && this._entry) left += `<div class="note">To clean single rooms, tell Home Assistant which robot room is which area: open the vacuum, then its settings, and choose <b>Map vacuum segments to areas</b>. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;
     }
-    const mode = this._live("mode"), vac = this._s("vacuum"), water = this._s("water"); // it reads unknown on and off after a clean: keep its row
+    const mode = this._s("mode"), vac = this._s("vacuum"), water = this._s("water"); // these read unknown now and then: keep their rows
     const fans = vac?.attributes.fan_speed_list || [];
     const fanName = (o) => { try { return this._hass.formatEntityAttributeValue(vac, "fan_speed", o) || o; } catch (e) { return o; } };
     let panel = "";
     const answer = `<div class="msg" role="status">${esc(u.msg)}</div>`; // on a phone a bubble over the map, or on top of the open settings
     if (u.panel) {
-      if (mode) panel += this._choices("Mode", mode, mode.attributes.options || [], "mode", mode.state, (o) => this._text(mode, o));
+      if (mode?.attributes.options?.length) panel += this._choices("Mode", mode, mode.attributes.options, "mode", mode.state, (o) => this._text(mode, o));
       if (fans.length) panel += this._choices("Suction Power", vac, fans, "fan", vac.attributes.fan_speed, fanName);
       if (water?.attributes.options?.length) panel += this._choices("Water Flow", water, water.attributes.options, "water", water.state, (o) => this._text(water, o));
       const route = this._s("route");
@@ -1130,7 +1154,7 @@ export class Saros20Card extends Base {
     const hint = st.waiting ? label : st.main === "resume" ? `${this._doing(st)}: press start to go on` : !start ? this._doing(st) : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap rooms to pick them" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
     return `<div class="app"><div class="map"><div class="mh">${this._btn("home", ICON.back, { cls: "icon", label: "Back" })}<div><div class="mt">${esc(this._title())}</div><div class="ms">${this._statusLine().replace(/<svg.*<\/svg>/, "")}</div></div><div class="hint">${esc(hint)}</div>${swap}</div>`
       + `<div class="mb"><div class="ml">${left}</div><div class="mr">${panel}<div class="tray"><div class="tabs" role="tablist">${tabs.map((t) => this._btn("tab", t, { cls: "tab", arg: t, attrs: `role="tab" aria-selected="${t === u.tab}"` })).join("")}</div>`
-      + `<div class="ctr">${this._btn("panel", ICON.mode + esc(mode ? this._text(mode) : "Settings"), { cls: "side", attrs: `aria-expanded="${u.panel}"` })}`
+      + `<div class="ctr">${this._btn("panel", ICON.mode + esc(this._live("mode") ? this._text(mode) : "Settings"), { cls: "side", attrs: `aria-expanded="${u.panel}"` })}`
       + this._btn("go", st.main === "pause" ? ICON.pause : ICON.play, { cls: "go", arg: st.main, label, off: !ready })
       + this._btn("dock", `${ICON.dock}Dock`, { cls: "side", off: st.kind === "offline" })
       + `</div>${panel && this._narrow ? "" : answer}</div></div></div></div></div>`;
@@ -1201,11 +1225,12 @@ export class Saros20Card extends Base {
     for (const [v, t] of [["emptying_the_bin", "Dust collection"], ["washing_the_mop", "Mop wash"], ["paused", "Pause"]]) if (count(v)) tags.push(`<span>${t} x ${count(v)}</span>`);
     const head = r.cruise ? "Cruise" : r.ok === true ? "Finished cleaning" : r.ok === false ? "Cleaning interrupted" : "Clean";
     // like the app, a phone shows the map first and the timeline on request
-    const show = this._ui.details ?? !(this._narrow && shot);
+    const show = this._ui.details ?? !(this._narrow && shot !== undefined);
     const toggle = this._btn("details", `${show ? "Hide" : "Details"}${svg(16, `<path d="${show ? "M5 9l7 7 7-7" : "M5 15l7-7 7 7"}"/>`)}`, { cls: "tg", arg: show ? "" : "1", attrs: `aria-expanded="${show}"` });
     const line = items.length ? `<div>${items.map((x) => x[1]).join("")}</div>${r.steps.length ? '<div class="fn">Room times come from where the robot was, so they are approximate.</div>' : ""}` : '<div class="fn">No timeline: Home Assistant has no status history for this clean.</div>';
+    const lost = shot === null ? '<div class="note">The saved map could not be loaded.</div>' : "";
     const stats = [[this._mins(r.mins), "min", "Cleaning Time"], [r.area, this._unit("area", "m²"), "Cleaning Area"]].map(([v, unit, label]) => `<div><b>${isNaN(v) ? "–" : esc(round(v))}</b><span>${unit}</span><div>${label}</div></div>`).join("");
-    return `<div class="app plain"><div class="hist one"><div class="hh">${this._btn("list", ICON.back, { cls: "icon", label: "Back to history" })}<h1>${esc(this._day(r.begin))}</h1></div><div class="hb${show ? " det" : ""}">${shot ? `<div class="hside shot"><img src="${esc(shot)}" alt="Map after this clean"></div>` : `<div class="hside">${this._picture()}</div>`}`
+    return `<div class="app plain"><div class="hist one"><div class="hh">${this._btn("list", ICON.back, { cls: "icon", label: "Back to history" })}<h1>${esc(this._day(r.begin))}</h1></div><div class="hb${show ? " det" : ""}">${shot ? `<div class="hside shot"><img src="${esc(shot)}" alt="Map after this clean"></div>` : `<div class="hside">${lost || this._picture()}</div>`}`
       + `<div class="sheet"><div class="sum"><div class="sh">${badge(r)}<span>${head}</span>${toggle}</div><div class="tags">${tags.join("<i></i>")}</div></div>${show ? `<div class="line scroll" data-keep="run">${line}</div>` : '<div class="gap"></div>'}<div class="stats">${stats}</div></div></div></div></div>`;
   }
 

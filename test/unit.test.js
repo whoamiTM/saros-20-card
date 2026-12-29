@@ -173,3 +173,10 @@ test("without a usable status the vacuum's own state decides", () => {
   assert.deepEqual([activity("unknown", undefined, "on").kind, activity("unknown", "something_new", "off").main], ["unknown", "none"]);
 });
 test("no history at all is an empty list", () => assert.deepEqual(runsFrom({}, resolve(makeHome(), "vacuum.robbi"), String), []));
+test("a room number that now means another room is neither offered nor drawn with the old name", () => {
+  const h = makeHome(); h.maps[0].rooms = { 16: "P", 17: "A", 3: "x", 4: "y" }; // mapped as 16 = A, 17 = P; redrawn in the app since
+  assert.deepEqual(roomsFrom(h, h.entry, h.maps, "Ground"), []);
+  assert.deepEqual(segmentsFrom(h.entry, h.maps, "Ground").filter((x) => x.area), []);
+  h.maps[0].rooms = { 16: "A", 17: "New name" };
+  assert.deepEqual(roomsFrom(h, h.entry, h.maps, "Ground").map((r) => r.id), ["atelier"], "only the changed one");
+});
