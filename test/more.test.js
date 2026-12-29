@@ -305,3 +305,14 @@ test("Dock during the check of the rooms cancels the clean", async () => {
   await b.run("window.slow = new Promise((r) => setTimeout(r, 600)); 0"); await b.tap("gostart"); await b.tap("dock"); await wait(800);
   assert.deepEqual(await sent(), [["vacuum.return_to_base", "vacuum.robbi", {}]]);
 });
+
+test("a dock warning does not hide what the robot is doing", async () => {
+  const look = async (opts, change = () => {}) => { const h = makeHome(opts); h.states["binary_sensor.station_schmutz"].state = "on"; change(h); await b.open(h, {}); return (await b.run('card.shadowRoot.querySelector(".info").innerText')).trim(); };
+  assert.equal(await look({ vacuum: "cleaning", job: "on" }), "Dirty water tank needs attention · Atelier · 42 m²");
+  assert.equal(await look({ vacuum: "paused", job: "on" }), "Dirty water tank needs attention · Paused · Atelier · 42 m²");
+  assert.equal(await look({ job: "on" }), "Dirty water tank needs attention · Clean not finished");
+  const dry = (h) => { h.entities["sensor.trocken"] = { entity_id: "sensor.trocken", translation_key: "mop_drying_remaining_time", platform: "roborock", device_id: "dev-dock" }; h.states["sensor.trocken"] = { entity_id: "sensor.trocken", state: "90", attributes: {} }; };
+  assert.match(await look({}, dry), /^Dirty water tank needs attention · Drying the mop · 90/);
+  assert.equal(await look({}), "Dirty water tank needs attention", "nothing going on: only the warning");
+  await b.size(390, 844); await look({ vacuum: "cleaning", job: "on" }); assert.equal(await b.run('document.documentElement.scrollWidth <= innerWidth && (() => { const i = card.shadowRoot.querySelector(".info"); return i.scrollHeight <= i.clientHeight + 1; })()'), true, "it fits on a phone"); await b.size(1280, 850);
+});

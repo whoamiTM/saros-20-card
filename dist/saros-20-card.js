@@ -1028,23 +1028,28 @@ export class Saros20Card extends Base {
     if (this._ui.msg) return [/^(Not sent|Home Assistant refused)/.test(this._ui.msg) ? ICON.warn : ICON.ok, esc(this._ui.msg)];
     const doing = this._doing(st);
     if (st.kind === "offline") return [ICON.warn, esc(doing)];
-    const alerts = this._alerts();
-    if (alerts.length) return [ICON.warn, alerts.map(esc).join(" · ")];
+    const alerts = this._alerts(), busy = this._busy(st, doing);
+    // what it is doing stays readable next to a warning, which can be on for weeks
+    if (alerts.length) return [ICON.warn, [...alerts.map(esc), ...(busy && st.kind !== "error" ? [busy] : [])].join(" · ")];
     if (st.kind === "error" || st.kind === "unknown") return [ICON.warn, esc(doing)];
+    if (busy) return [ICON.clock, busy];
+    // only what the error sensors themselves say earns the green tick
+    if (["vacuumError", "dockError"].some((k) => this._ids[k] && !this._live(k))) return [ICON.warn, "Cannot tell whether there is a problem: Home Assistant has no reading"];
+    return this._live("vacuumError") ? [ICON.ok, "No problems reported"] : [ICON.clock, "Ready"];
+  }
+  /** The job in hand, as HTML: where it is and how far, or what is left to do; "" = nothing. */
+  _busy(st, doing) {
     if (["working", "returning", "paused"].includes(st.kind)) {
       const bits = st.kind === "paused" ? [doing] : [];
       const room = this._live("room"), p = num(this._s("progress")), a = num(this._s("area"));
       if (room) bits.push(esc(this._text(room)));
       if (p) bits.push(`${Math.round(p)}%`);
       if (a !== null) bits.push(`${esc(round(a))} ${this._unit("area", "m²")}`);
-      return [ICON.clock, bits.join(" · ") || "Working"];
+      return bits.join(" · ") || "Working";
     }
-    if (doing) return [ICON.clock, esc(doing)];
+    if (doing) return esc(doing);
     const dry = this._live("drying");
-    if (num(dry) > 0) return [ICON.clock, `Drying the mop · ${esc(this._text(dry))} left`];
-    // only what the error sensors themselves say earns the green tick
-    if (["vacuumError", "dockError"].some((k) => this._ids[k] && !this._live(k))) return [ICON.warn, "Cannot tell whether there is a problem: Home Assistant has no reading"];
-    return this._live("vacuumError") ? [ICON.ok, "No problems reported"] : [ICON.clock, "Ready"];
+    return num(dry) > 0 ? `Drying the mop · ${esc(this._text(dry))} left` : "";
   }
 
   /** The user's picture (an address, or what Home Assistant's picture picker saves), else the photo. */
