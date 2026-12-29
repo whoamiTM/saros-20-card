@@ -762,7 +762,7 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .narrow .lb.up { flex-direction: column; } .narrow .lb.only { pointer-events: none; } .narrow .lb.over, .narrow .lb.over[aria-pressed=true] { background: var(--floor); }
 .ruler { position: absolute; visibility: hidden; white-space: nowrap; font: 600 100px/1.15 Inter, var(--ha-font-family-body, system-ui), sans-serif; }
 .narrow .ri { display: grid; place-items: center; flex-shrink: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); color: #fff; } .narrow .ri svg { width: 8px; height: 8px; } .narrow .ri ha-icon { --mdc-icon-size: 8px; display: flex; }
-.narrow .rooms { max-height: none; gap: 7px; justify-content: center; } .narrow .rm { min-height: 36px; padding: 0 13px; font-size: 12px; } .narrow .note { font-size: 12.5px; padding: 12px 15px; border-radius: 18px; }
+.narrow .rooms { max-height: none; gap: 7px; justify-content: center; } .narrow .rm { min-height: 36px; max-width: 100%; padding: 6px 13px; font-size: 12px; overflow-wrap: anywhere; } .narrow .note { font-size: 12.5px; padding: 12px 15px; border-radius: 18px; }
 .narrow .rts { margin: 20px 13px 0; gap: 13px 10px; } .narrow .rts .tile { height: 105px; border-radius: 16px; padding: 14px 13px; background: #1c1c1e; } .narrow .rts .nm { font-size: 13.5px; font-weight: 700; } .narrow .rts .top { height: 26px; } .narrow .rts .pl { width: 32px; height: 32px; }
 .narrow .mr { width: auto; } .narrow .tray { padding: 0; gap: 0; border-radius: 22px; background: #1c1c1e; box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); } .narrow .tabs { height: 61px; align-items: center; padding: 0 12px; justify-content: space-around; }
 .narrow .tab { position: relative; height: 40px; font-size: 13.5px; border: none; color: rgba(255,255,255,.88); } .narrow .tab[aria-selected=true]::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 8px; height: 2px; margin-left: -4px; border-radius: 1px; background: #0091ff; }
@@ -1289,7 +1289,9 @@ export class Saros20Card extends Base {
   }
   /** placeNames for this plan, worked out once. */
   _labelsFor(plan, rooms) {
-    const key = JSON.stringify(rooms.map((r) => [r.id, r.name])), old = this._spots;
+    const font = getComputedStyle(this).getPropertyValue("--ha-font-family-body"); // the theme's
+    if (font !== this._font) { this._font = font; this._widths.clear(); }
+    const key = JSON.stringify([font, rooms.map((r) => [r.id, r.name])]), old = this._spots;
     if (old?.plan === plan && old.key === key) return old.names;
     const k = Math.min(PHONE_MAP.w / plan.w, PHONE_MAP.h / plan.h), list = [];
     for (const r of plan.rooms) {

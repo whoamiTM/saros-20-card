@@ -210,6 +210,9 @@ test("on a phone a name no map space can hold gets a button under the map", asyn
   // the room keeps its icon, and a tap there reaches the floor under it
   const icon = await b.run('(() => { const i = card.shadowRoot.querySelector(".lb.only"), r = i.getBoundingClientRect(); return [i.textContent, i.querySelectorAll(".ri").length, card.shadowRoot.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).dataset.arg]; })()');
   assert.deepEqual(icon, ["", 1, "schlafen"]);
+  // however long the name: its button stays on the page and shows all of it
+  await b.run('card.hass = { ...card.hass, areas: { ...card.hass.areas, schlafen: { name: "Donaudampfschifffahrt".repeat(4) } } }; 0'); await b.run("new Promise((r) => setTimeout(r, 200))");
+  assert.deepEqual(await b.run('(() => { const e = card.shadowRoot.querySelector(".rooms .rm"), r = e.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(e); return [r.left >= 0 && r.right <= innerWidth, [...g.getClientRects()].every((x) => x.left >= r.left && x.right <= r.right && x.top >= r.top && x.bottom <= r.bottom)]; })()'), [true, true]);
   await b.tap("tabFull"); assert.deepEqual(await b.run('[".rooms .rm", ".plan [data-act]"].map((s) => card.shadowRoot.querySelectorAll(s).length)'), [0, 0], "Full: nothing to pick"); await b.tap("tabRoom");
   await b.size(1280, 850); await b.run("new Promise((r) => setTimeout(r, 200))"); // turned or resized to the wide layout: the map draws its own labels again
   assert.deepEqual(await b.run('[card.shadowRoot.querySelectorAll(".rooms .rm").length, card.shadowRoot.querySelectorAll(".lb").length]'), [0, 8]);
@@ -229,6 +232,9 @@ test("phone labels follow a turned map, a rename, a late font, a hidden start an
   const before = await at(); // a font that comes late
   await b.run('(() => { const s = document.createElement("style"); s.textContent = "body { --ha-font-family-body: monospace }"; document.head.append(s); document.fonts.dispatchEvent(new Event("loadingdone")); })()'); await wait();
   assert.notEqual(await at(), before); assert.deepEqual(await badLabels(), [], "after a late font");
+  const mono = await at(); // a theme with another font that is already there: no font event, only new states
+  await b.run('document.body.style.setProperty("--ha-font-family-body", "serif"); card.hass = { ...card.hass }; set("sensor.robbi_akku", "80"); 0'); await wait();
+  assert.notEqual(await at(), mono); assert.deepEqual(await badLabels(), [], "after a theme change");
   await b.run('card.style.display = "none"; card._widths.clear(); card._spots = null; card._draw(); 0'); await b.run('card.style.display = ""; 0'); await wait();
   assert.equal(await b.run("card._unseen"), false, "measured once it is seen"); assert.deepEqual(await badLabels(), [], "drawn while hidden");
   assert.deepEqual(b.errors, []); await b.size(1280, 850);
