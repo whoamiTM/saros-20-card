@@ -163,3 +163,15 @@ test("no floor and no map picture unless exactly one fits", async () => {
   const one = await look((h) => { delete h.entities["select.robbi_karte"]; delete h.states["select.robbi_karte"]; h.maps.pop(); delete h.entities["image.robbi_og"]; delete h.states["image.robbi_og"]; });
   assert.ok(one[0] > 0 && one[1] > 0 && !one[2], "one floor needs no name");
 });
+
+test("the words never contradict the robot", async () => {
+  const look = async (vacuum, job, status, change = () => {}) => { const h = makeHome({ vacuum, job }); h.states["sensor.robbi_zustand"].state = status; change(h); await b.open(h, {}); const home = await b.text(); await b.tap("map"); return [home, await b.run('card.shadowRoot.querySelector(".hint").textContent')]; };
+  const noSensor = (h) => { delete h.states["sensor.robbi_fehler"]; delete h.entities["sensor.robbi_fehler"]; };
+  for (const [v, s, says] of [["error", "charging_problem", /Charging problem/], ["error", "unavailable", /reports a problem/], ["error", "device_offline", /offline/], ["unknown", "something_new", /state is unknown/]])
+    for (const change of [undefined, noSensor]) { const [home] = await look(v, "off", s, change); assert.match(home, says); assert.doesNotMatch(home, /No problems|Ready/); }
+  let [home, hint] = await look("docked", "on", "washing_the_mop");
+  assert.match(home, /Washing the mop · clean not finished/); assert.doesNotMatch(home + hint, /Paused|press start/);
+  await all(); await b.tap("gonone"); assert.deepEqual(await sent(), []);
+  [home, hint] = await look("docked", "on", "charging"); assert.match(home, /Clean not finished/); assert.equal(hint, "Clean not finished: press start to go on");
+  [home, hint] = await look("paused", "on", "paused"); assert.match(home, /Paused/); assert.equal(hint, "Paused: press start to go on");
+});

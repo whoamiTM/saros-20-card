@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolve, roomsFrom, runsFrom, finished, segmentsFrom, traceRooms } from "../dist/saros-20-card.js";
+import { activity, resolve, roomsFrom, runsFrom, finished, segmentsFrom, traceRooms } from "../dist/saros-20-card.js";
 import { makeHome, makeHistory, T0 } from "./home.js";
 
 test("finds the robot's and its dock's entities, and nobody else's", () => {
@@ -125,5 +125,31 @@ test("finished: rule edges", () => {
   assert.equal(f("charging", "returning_home"), false);
   assert.equal(f("segment_cleaning"), null);
   assert.equal(f(), null);
+});
+test("paused and sent on during the trip home is a finished clean", () => {
+  const f = (...v) => finished(v.map((x) => ({ v: x })));
+  assert.equal(f("segment_cleaning", "returning_home", "paused", "returning_home", "charging"), true);
+  assert.equal(f("segment_cleaning", "paused", "returning_home", "charging"), false, "sent home from a pause is not");
+});
+// every status the integration can report (python-roborock RoborockStateCode), with the vacuum state Core gives it
+const CORE = { starting: "idle", charger_disconnected: "idle", idle: "idle", remote_control_active: "cleaning", cleaning: "cleaning", returning_home: "returning", manual_mode: "cleaning", charging: "docked", charging_problem: "error", paused: "paused", spot_cleaning: "cleaning", error: "error", shutting_down: "idle", updating: "docked", docking: "returning", going_to_target: "cleaning", zoned_cleaning: "cleaning", segment_cleaning: "cleaning", emptying_the_bin: "docked", washing_the_mop: "docked", going_to_wash_the_mop: "returning", attaching_the_mop: "docked", detaching_the_mop: "docked", charging_complete: "docked", device_offline: "error",
+  ...Object.fromEntries(["in_call", "mapping", "egg_attack", "patrol", "locked", "air_drying_stopping", "robot_status_mopping", "clean_mop_cleaning", "clean_mop_mopping", "segment_mopping", "segment_clean_mop_cleaning", "segment_clean_mop_mopping", "zoned_mopping", "zoned_clean_mop_cleaning", "zoned_clean_mop_mopping", "back_to_dock_washing_duster"].map((x) => [x, "unknown"])) };
+test("every status has a meaning, and a button that fits it", () => {
+  for (const [status, vacuum] of Object.entries(CORE)) {
+    const [on, off, blank] = ["on", "off", undefined].map((job) => activity(vacuum, status, job));
+    assert.notEqual(off.kind, "unknown", status); assert.equal(off.detail, true, status);
+    if (["idle", "docked", "error"].includes(off.kind)) assert.deepEqual([on.main, off.main, blank.main, blank.sure], ["resume", "start", "start", false], status);
+  }
+  const main = (status, job = "off") => activity(CORE[status], status, job).main;
+  for (const x of ["segment_cleaning", "patrol", "segment_mopping", "returning_home", "going_to_wash_the_mop"]) assert.equal(main(x), "pause", x);
+  for (const x of ["updating", "device_offline", "locked", "in_call", "shutting_down"]) assert.deepEqual([main(x), main(x, "on")], ["none", "none"], x);
+  assert.deepEqual([main("washing_the_mop", "on"), main("washing_the_mop"), main("emptying_the_bin")], ["none", "start", "start"]);
+});
+test("without a usable status the vacuum's own state decides", () => {
+  for (const status of [undefined, "unknown", "unavailable", "something_new", "charging"]) {
+    assert.deepEqual(["cleaning", "returning", "paused", "error"].map((v) => { const a = activity(v, status, "off"); return [a.main, a.detail]; }), [["pause", false], ["pause", false], ["resume", false], ["start", false]], status);
+    assert.equal(activity(undefined, status, "on").kind, "offline"); assert.equal(activity("unavailable", status, "on").main, "none");
+  }
+  assert.deepEqual([activity("unknown", undefined, "on").kind, activity("unknown", "something_new", "off").main], ["unknown", "none"]);
 });
 test("no history at all is an empty list", () => assert.deepEqual(runsFrom({}, resolve(makeHome(), "vacuum.robbi"), String), []));

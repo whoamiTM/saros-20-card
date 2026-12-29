@@ -59,6 +59,36 @@ const CLEANING = [
   "clean_mop_cleaning", "clean_mop_mopping", "segment_mopping", "segment_clean_mop_cleaning",
   "segment_clean_mop_mopping", "zoned_mopping", "zoned_clean_mop_cleaning", "zoned_clean_mop_mopping",
 ];
+// What the robot is doing: the ONE reading of it. Every text, icon and button follows from
+// activity(); nothing else may look at the vacuum's state or guess from it.
+// kind -> [the vacuum states Home Assistant gives for it, the statuses]. Home Assistant has no
+// vacuum state for some statuses (a patrol, most mopping ones) and then says "unknown".
+const KINDS = {
+  working: [["cleaning"], [...CLEANING, "remote_control_active", "manual_mode", "going_to_target", "mapping", "patrol"]],
+  returning: [["returning"], ["returning_home", "docking", "going_to_wash_the_mop", "back_to_dock_washing_duster"]],
+  paused: [["paused"], ["paused"]],
+  idle: [["idle"], ["idle", "charger_disconnected"]],
+  docked: [["docked"], ["charging", "charging_complete"]],
+  chores: [["docked"], ["washing_the_mop", "emptying_the_bin", "attaching_the_mop", "detaching_the_mop", "air_drying_stopping"]],
+  notReady: [["idle", "docked"], ["starting", "shutting_down", "updating", "locked", "in_call", "egg_attack"]],
+  error: [["error"], ["error", "charging_problem"]],
+  offline: [["error"], ["device_offline"]],
+};
+/** { kind, main: what the round button does (start | pause | resume | none), open: a clean is
+ *  not finished yet, sure: whether `open` is known, detail: the status sensor can be quoted }. */
+export function activity(vacuum, status, job) {
+  const open = job === "on", sure = open || job === "off";
+  let kind = Object.keys(KINDS).find((k) => KINDS[k][1].includes(status) && [...KINDS[k][0], "unknown"].includes(vacuum));
+  const detail = !!kind;
+  // no status, or one that contradicts the vacuum: the vacuum's own word
+  if (vacuum === undefined || vacuum === "unavailable") kind = "offline";
+  else if (!kind) kind = { cleaning: "working", returning: "returning", paused: "paused", idle: "idle", docked: "docked", error: "error" }[vacuum] || "unknown";
+  // Start goes on with an open clean. The robot turns its own pause into idle after 10 minutes.
+  const go = open ? "resume" : "start";
+  const main = { working: "pause", returning: "pause", paused: "resume", idle: go, docked: go, error: go, chores: open ? "none" : "start" }[kind] || "none";
+  return { kind, main, open, sure, detail };
+}
+
 const EVENT_TEXT = {
   paused: "Pause",
   returning_home: "Returning to dock",
@@ -401,7 +431,8 @@ export function runsFrom(hist, ids, routineName) {
  *  start from cleaning; a pause that was resumed and finished counts as finished),
  *  null = no final trip home was recorded, so no claim either way. */
 export function finished(statuses) {
-  const v = statuses.map((s) => s.v);
+  // paused on the way home and sent on is still the same trip
+  const v = statuses.map((s) => s.v).filter((x, i, a) => !(x === "paused" && a[i - 1] === "returning_home" && a[i + 1] === "returning_home")).filter((x, i, a) => x !== a[i - 1]);
   const home = v.lastIndexOf("returning_home");
   if (home < 1 || v.slice(home).some((s) => CLEANING.includes(s))) return null; // it went out again after that one
   return CLEANING.includes(v[home - 1]) && v.some((s) => CLEANING.includes(s));
@@ -803,27 +834,25 @@ export class Saros20Card extends Base {
   }
 
   _state() {
-    const s = this._hass.states[this._ids.vacuum];
-    const job = this._s("job")?.state, on = job === "on"; // Roborock: a job is not complete yet
-    const offline = !s || s.state === "unavailable";
-    // Home Assistant has no vacuum state for some statuses (a patrol, most of the mopping ones)
-    // and then says unknown: the robot is there, and its status sensor tells what it does.
-    let v = s?.state;
-    if (v === "unknown") {
-      const st = this._s("status")?.state;
-      v = CLEANING.includes(st) || ["patrol", "mapping", "going_to_target"].includes(st) ? "cleaning"
-        : ["returning_home", "docking", "going_to_wash_the_mop", "back_to_dock_washing_duster"].includes(st) ? "returning" : "unknown";
-    }
-    const busy = v === "cleaning" || v === "returning";
-    // The robot turns its own pause into idle after 10 minutes, and washes its mop or
-    // recharges "docked" in the middle of a job; an error leaves the job open too. Start then
-    // continues that same job.
-    const held = !busy && (v === "paused" || (on && ["idle", "docked", "error"].includes(v)));
-    const act = offline || (v === "unknown" && !held) ? "none" : busy ? "pause" : held ? "resume" : "start";
+    const a = activity(this._s("vacuum")?.state, this._s("status")?.state, this._s("job")?.state);
     // Home Assistant can take half a minute to see a command take effect: until it does, or
     // a minute has passed, do not offer the same command again.
-    if (this._sent && (this._sent.act !== act || Date.now() > this._sent.until)) this._sent = null;
-    return { v, on, busy, held, offline, act, sure: job === "on" || job === "off", waiting: !!this._sent };
+    if (this._sent && (this._sent.act !== a.main || Date.now() > this._sent.until)) this._sent = null;
+    return { ...a, waiting: !!this._sent };
+  }
+  /** What it is doing, in words; "" = nothing to tell. */
+  _doing(st) {
+    const status = st.detail ? this._text(this._s("status")) : "";
+    const more = st.open ? "clean not finished" : "";
+    switch (st.kind) {
+      case "offline": return "The robot is offline";
+      case "error": return status || "The robot reports a problem";
+      case "unknown": return "The robot's state is unknown";
+      case "chores": case "notReady": return [status, more].filter(Boolean).join(" · ");
+      case "paused": return "Paused";
+      case "working": case "returning": return "The robot is working";
+      default: return more && "Clean not finished";
+    }
   }
 
   _text(st, value) {
@@ -950,19 +979,23 @@ export class Saros20Card extends Base {
 
   _info(st) {
     if (this._ui.msg) return [/^(Not sent|Home Assistant refused)/.test(this._ui.msg) ? ICON.warn : ICON.ok, esc(this._ui.msg)];
-    if (st.offline) return [ICON.warn, "The robot is offline"];
+    const doing = this._doing(st);
+    if (st.kind === "offline") return [ICON.warn, esc(doing)];
     const alerts = this._alerts();
     if (alerts.length) return [ICON.warn, alerts.map(esc).join(" · ")];
-    if (st.busy || st.held) {
-      const bits = [];
+    if (st.kind === "error" || st.kind === "unknown") return [ICON.warn, esc(doing)];
+    if (["working", "returning", "paused"].includes(st.kind)) {
+      const bits = st.kind === "paused" ? [doing] : [];
       const room = this._live("room"), p = num(this._s("progress")), a = num(this._s("area"));
       if (room) bits.push(esc(this._text(room)));
       if (p) bits.push(`${Math.round(p)}%`);
       if (a !== null) bits.push(`${esc(round(a))} ${this._unit("area", "m²")}`);
       return [ICON.clock, bits.join(" · ") || "Working"];
     }
+    if (doing) return [ICON.clock, esc(doing)];
     const dry = this._live("drying");
     if (num(dry) > 0) return [ICON.clock, `Drying the mop · ${esc(this._text(dry))} left`];
+    // only what the error sensor itself says earns the green tick
     return this._live("vacuumError") ? [ICON.ok, "No problems reported"] : [ICON.clock, "Ready"];
   }
 
@@ -994,7 +1027,7 @@ export class Saros20Card extends Base {
     let pill = "History";
     if (end && begin && !isNaN(Date.parse(begin.state))) {
       pill = esc(this._day(Date.parse(begin.state) / 1000));
-      if (!st.on && !st.busy) { // while a job runs these two count that job, not the last one
+      if (!st.open && st.main !== "pause") { // while a job runs these two count that job, not the last one
         const t = num(this._s("time")), a = num(this._s("area"));
         if (t !== null) pill += `<i></i><span>${esc(round(this._mins(t)))} <span class="u">min</span></span>`;
         if (a !== null) pill += `<i></i><span>${esc(round(a))} <span class="u">${this._unit("area", "m²")}</span></span>`;
@@ -1008,12 +1041,12 @@ export class Saros20Card extends Base {
       return `<div class="pt"><div class="pn"><span>${p.name}</span>${p.reset ? this._btn("reset", ICON.reset, { cls: "rs", arg: p.reset, label: `Reset ${p.name}` }) : ""}</div>${this._btn("more", pct === null ? "—" : `${pct}%`, { cls: "pv", arg: p.id, label: `${p.name} details`, attrs: `style="color:${c}"` })}<div class="bar"><i style="width:${pct || 0}%;background:${c}"></i></div></div>`;
     }).join("");
     const top = (ic) => `<span class="top"><span class="pl">${ic}</span></span>`;
-    return `<div class="app"><div class="home"><div class="lc"><div class="pic">${this._picture()}</div><div class="ctl${st.act === "start" ? " idle" : ""}">`
-      + this._btn("hold", (st.held ? ICON.play : ICON.pause) + (st.held ? "Resume" : "Pause"), { arg: st.held ? "resume" : "pause", off: st.waiting || (st.act !== "pause" && st.act !== "resume") })
-      + this._btn("dock", `${ICON.dock}Dock`, { off: st.offline })
+    return `<div class="app"><div class="home"><div class="lc"><div class="pic">${this._picture()}</div><div class="ctl${st.main === "start" ? " idle" : ""}">`
+      + this._btn("hold", (st.main === "resume" ? ICON.play : ICON.pause) + (st.main === "resume" ? "Resume" : "Pause"), { arg: st.main === "resume" ? "resume" : "pause", off: st.waiting || (st.main !== "pause" && st.main !== "resume") })
+      + this._btn("dock", `${ICON.dock}Dock`, { off: st.kind === "offline" })
       + `</div></div><div class="rc">${this._btn("history", ICON.clock + pill + ICON.chev, { cls: "pill", label: "Cleaning history" })}`
       + `<div class="head"><div><div class="title">${esc(this._title())}</div><div class="stat">${this._statusLine()}</div></div>${this._btn("map", `Enter${ICON.chev}`, { cls: "enter" })}</div>`
-      + `<div class="row" data-keep="row">${this._btn("full", `${top(ICON.play)}<span class="nm">Clean</span>`, { cls: "card tile n mid", off: st.waiting || st.act !== "start" })}`
+      + `<div class="row" data-keep="row">${this._btn("full", `${top(ICON.play)}<span class="nm">Clean</span>`, { cls: "card tile n mid", off: st.waiting || st.main !== "start" })}`
       + this._routines().map((id, n) => this._routineTile(id, n)).join("")
       + this._btn("rooms", `${top(ICON.menu)}<span class="nm">More</span>`, { cls: "card tile n mid" }) + "</div>"
       + `<div class="card info" role="status">${icon}<span>${info}</span></div>`
@@ -1047,7 +1080,7 @@ export class Saros20Card extends Base {
     else {
       const url = this._mapUrl();
       // At work the robot's own picture is more use: it shows the robot and its path.
-      const live = u.live ?? (st.busy || st.held);
+      const live = u.live ?? (st.main === "pause" || st.main === "resume" || st.open);
       const plan = live ? null : this._plan(url);
       const pic = plan === null ? this._picOf("map", url) : null;
       const shown = plan ? this._planView(plan, rooms, picked, roomTab) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? "" : `<div class="note">${i.maps.length > 1 ? "Cannot tell which floor the robot has loaded, so its map is not shown." : "No map from the robot yet."}</div>`;
@@ -1072,16 +1105,16 @@ export class Saros20Card extends Base {
       if (route?.attributes.options?.length) panel += this._choices("Route", route, route.attributes.options, "route", route.state, (o) => this._text(route, o));
       panel = panel && `<div class="panel scroll" data-keep="panel">${this._btn("panel", svg(18, '<path d="M6 6l12 12M18 6L6 18"/>'), { cls: "px", arg: "close", label: "Close settings" })}${panel}</div>`;
     }
-    const start = st.act === "start";
-    const ready = st.act !== "none" && !st.waiting && (!start || u.tab === "Full" || (roomTab && n > 0));
+    const start = st.main === "start";
+    const ready = st.main !== "none" && !st.waiting && (!start || u.tab === "Full" || (roomTab && n > 0));
     const count = `${n} ${n === 1 ? "room" : "rooms"}`;
-    const label = st.act === "none" ? (st.offline ? "Offline" : "Not ready") : st.waiting ? { start: "Starting…", pause: "Pausing…", resume: "Resuming…" }[st.act] : st.busy ? "Pause" : st.held ? "Resume" : roomTab ? (n ? `Clean ${count}` : "Pick rooms") : u.tab === "Full" ? "Clean all" : "Pick a routine";
-    const hint = st.act === "none" || st.waiting ? label : st.busy ? "The robot is working" : st.held ? "Paused: press start to go on" : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap rooms to pick them" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
+    const label = st.main === "none" ? (st.kind === "offline" ? "Offline" : "Not ready") : st.waiting ? { start: "Starting…", pause: "Pausing…", resume: "Resuming…" }[st.main] : st.main === "pause" ? "Pause" : st.main === "resume" ? "Resume" : roomTab ? (n ? `Clean ${count}` : "Pick rooms") : u.tab === "Full" ? "Clean all" : "Pick a routine";
+    const hint = st.waiting ? label : st.main === "resume" ? `${this._doing(st)}: press start to go on` : !start ? this._doing(st) : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap rooms to pick them" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
     return `<div class="app"><div class="map"><div class="mh">${this._btn("home", ICON.back, { cls: "icon", label: "Back" })}<div><div class="mt">${esc(this._title())}</div><div class="ms">${this._statusLine().replace(/<svg.*<\/svg>/, "")}</div></div><div class="hint">${esc(hint)}</div>${swap}</div>`
       + `<div class="mb"><div class="ml">${left}</div><div class="mr">${panel}<div class="tray"><div class="tabs" role="tablist">${tabs.map((t) => this._btn("tab", t, { cls: "tab", arg: t, attrs: `role="tab" aria-selected="${t === u.tab}"` })).join("")}</div>`
       + `<div class="ctr">${this._btn("panel", ICON.mode + esc(mode ? this._text(mode) : "Settings"), { cls: "side", attrs: `aria-expanded="${u.panel}"` })}`
-      + this._btn("go", st.busy ? ICON.pause : ICON.play, { cls: "go", arg: st.act, label, off: !ready })
-      + this._btn("dock", `${ICON.dock}Dock`, { cls: "side", off: st.offline })
+      + this._btn("go", st.main === "pause" ? ICON.pause : ICON.play, { cls: "go", arg: st.main, label, off: !ready })
+      + this._btn("dock", `${ICON.dock}Dock`, { cls: "side", off: st.kind === "offline" })
       + `</div><div class="msg" role="status">${esc(u.msg)}</div></div></div></div></div></div>`; // on a phone .msg is a bubble over the map
   }
 
@@ -1225,9 +1258,9 @@ export class Saros20Card extends Base {
         return;
       }
       // These do only what the button showed: if the robot moved on since, just redraw.
-      case "full": if (st.act === "start") { vac("start", {}, whole, "start"); return; } break;
+      case "full": if (st.main === "start") { vac("start", {}, whole, "start"); return; } break;
       case "hold": case "go": {
-        if (st.act !== arg) break;
+        if (st.main !== arg) break;
         if (arg === "pause") { vac("pause", {}, "", arg); return; }
         if (arg === "resume") { vac("start", {}, "", arg); return; }
         if (u.tab === "Full") { vac("start", {}, whole, "start"); return; }
