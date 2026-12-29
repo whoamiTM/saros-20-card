@@ -15,7 +15,9 @@ for (const [name, w, h] of [["wide", 1280, 850], ["phone", 390, 844]]) {
     assert.deepEqual(await sent(), [], "drawing sends nothing");
     await b.tap("full"); assert.deepEqual(await sent(), [["vacuum.start", "vacuum.robbi", {}]]);
     await b.tap("full"); assert.deepEqual(await sent(), [], "a second press before the robot reacts sends nothing"); await b.run("ran()");
+    if (name === "phone") await b.tap("map"); // like the app: on a phone Dock is on the map page
     await b.tap("dock"); assert.deepEqual(await sent(), [["vacuum.return_to_base", "vacuum.robbi", {}]]);
+    if (name === "phone") await b.tap("home");
     await b.tap("routinebutton.robbi_morgen"); assert.deepEqual(await sent(), [["button.press", "button.robbi_morgen", {}]]);
     await b.tap("resetbutton.robbi_reset");
     assert.deepEqual(await sent(), [], "reset waits for the confirmation");
@@ -32,6 +34,7 @@ for (const [name, w, h] of [["wide", 1280, 850], ["phone", 390, 844]]) {
     await b.tap("gostart"); assert.deepEqual(await sent(), [], "nor here"); await b.run("ran()");
     await b.tap("panel"); await b.tap("modemop"); assert.deepEqual(await sent(), [["select.select_option", "select.robbi_modus", { option: "mop" }]]);
     await b.tap("fanturbo"); assert.deepEqual(await sent(), [["vacuum.set_fan_speed", "vacuum.robbi", { fan_speed: "turbo" }]]);
+    if (name === "phone") await b.tap("panelclose"); // there the settings are a sheet over the page
     await b.tap("tabFull"); await b.tap("gostart"); assert.deepEqual(await sent(), [["vacuum.start", "vacuum.robbi", {}]]);
     assert.equal(await b.run("document.documentElement.scrollWidth <= innerWidth"), true, "nothing sticks out sideways");
     assert.deepEqual(b.errors, []);

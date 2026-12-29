@@ -15,7 +15,7 @@ test("history: list, one run, back", async () => {
   assert.match(await b.text(), /3\/4\s+09:00/);
   await b.tap(`open${T0 + 1800}`);
   const t = await b.text();
-  for (const x of ["Cleaning finished", "Atelier", "Pantry", "Paused ×1", "Bin emptied ×1", "Emptying the bin"]) assert.ok(t.includes(x), x);
+  for (const x of ["Finished cleaning", "Clean Atelier", "Clean Pantry", "Pause x 1", "Dust collection x 1", "Auto Emptying"]) assert.ok(t.includes(x), x);
   await b.tap("list"); await b.tap(`open${T0 + 87000}`);
   assert.match(await b.text(), /Cleaning interrupted/);
   assert.deepEqual(await sent(), []);
@@ -98,6 +98,14 @@ test("a saved map shows with its own clean only", async () => {
   await b.tap("history"); await b.tap(`open${T0 + 1800}`); assert.equal(await pics(), 1);
   await b.tap("list"); await b.tap(`open${T0 + 87000}`); assert.equal(await pics(), 0);
   assert.deepEqual(b.errors, []);
+});
+
+test("on a phone a clean opens on its map; Details swaps in the timeline", async () => {
+  await b.size(390, 844); await b.open({ ...makeHome(), shots: [`${T0 + 1800}.png`] }, makeHistory());
+  await b.tap("history"); await b.tap(`open${T0 + 1800}`); await b.run("new Promise((r) => setTimeout(r, 300))");
+  const seen = () => b.run('[...card.shadowRoot.querySelectorAll(".shot img, .line")].filter((e) => e.offsetParent).map((e) => e.localName)');
+  assert.deepEqual(await seen(), ["img"]); await b.tap("details1"); assert.deepEqual(await seen(), ["div"]); await b.tap("details"); assert.deepEqual(await seen(), ["img"]);
+  await b.size(1280, 850);
 });
 
 test("the water row stays while its state is unknown, but cannot be pressed", async () => {

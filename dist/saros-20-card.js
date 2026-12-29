@@ -34,6 +34,7 @@ const ROLES = {
   detergent: ["binary_sensor", "clean_fluid_empty"],
   mode: ["select", "cleaning_mode"],
   water: ["select", "mop_intensity"],
+  route: ["select", "mop_mode"],
   selectedMap: ["select", "selected_map"],
 };
 
@@ -59,10 +60,10 @@ const CLEANING = [
   "segment_clean_mop_mopping", "zoned_mopping", "zoned_clean_mop_cleaning", "zoned_clean_mop_mopping",
 ];
 const EVENT_TEXT = {
-  paused: "Paused",
+  paused: "Pause",
   returning_home: "Returning to dock",
-  emptying_the_bin: "Emptying the bin",
-  washing_the_mop: "Washing the mop",
+  emptying_the_bin: "Auto Emptying",
+  washing_the_mop: "Wash Mop",
   attaching_the_mop: "Attaching the mop pads",
   detaching_the_mop: "Detaching the mop pads",
 };
@@ -424,6 +425,20 @@ const ICON = {
   ok: svg(24, '<circle cx="12" cy="12" r="9" stroke="#34c759"/><path d="M8 12.5l3 3 5-6" stroke="#34c759"/>'),
   warn: svg(24, '<path d="M12 3.5L22 20H2z" stroke="#f5b454"/><path d="M12 10v4M12 17v.2" stroke="#f5b454"/>'),
 };
+// Drawn for this card after the app's: a moon, then a fan with more blades for more suction; waves for the route.
+const fan = (n) => svg(20, Array.from({ length: n }, (_, k) => `<path d="M12 12C12 7.5 15 4.5 19 5.5" transform="rotate(${(360 / n) * k} 12 12)"/>`).join(""), 'style="stroke-width:1.7"');
+const wave = (d, box) => svg(20, `${box ? '<rect x="3" y="3" width="18" height="18" rx="4"/>' : ""}<path d="${d}"/>`, 'style="stroke-width:1.7"');
+const LEVEL_ICON = {
+  fan: { quiet: svg(20, '<path d="M19 14.500A8 8 0 1 1 10 5a6.5 6.5 0 0 0 9 9.500z"/>', 'style="stroke-width:1.7"'), balanced: fan(3), turbo: fan(4), max: fan(5), max_plus: fan(7) },
+  route: { fast: wave("M7 17V9a2.5 2.5 0 0 1 5 0v6a2.5 2.5 0 0 0 5 0V7"), standard: wave("M8 16V10a2 2 0 0 1 4 0v4a2 2 0 0 0 4 0V8", 1), deep: wave("M7 16V9.500a1.7 1.7 0 0 1 3.3 0v5a1.7 1.7 0 0 0 3.4 0v-5a1.7 1.7 0 0 1 3.3 0V16", 1), deep_plus: wave("M6.5 17V7M9.3 17V7M12 17V7M14.7 17V7M17.5 17V7", 1) },
+};
+const GLYPH = { // routine tiles: a drop for mopping, a fan for the rest
+  mop: '<svg class="gly" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3c3 4 4.5 6 4.5 8.200a4.5 4.5 0 0 1-9 0C11.5 9 13 7 16 3z" fill="#2f5f8f"/><path d="M9 6c3.8 5 5.6 7.6 5.6 10.300a5.6 5.6 0 0 1-11.2 0C3.4 13.6 5.2 11 9 6z" fill="#4f9fe6"/></svg>',
+  vac: `<svg class="gly" viewBox="0 0 24 24" aria-hidden="true">${[0, 60, 120, 180, 240, 300].map((a, k) => `<path d="M12 12C10 7 13 2.5 18 3.5 21 6 19 11 12 12z" fill="#3fb0b0" fill-opacity="${0.35 + 0.1 * k}" transform="rotate(${a} 12 12)"/>`).join("")}</svg>`,
+};
+// the area's own icon comes first; these are guesses from an English name
+const ROOM_ICON = [[/dining/i, "mdi:silverware-fork-knife"], [/bath|toilet|wc|shower/i, "mdi:toilet"], [/kitchen/i, "mdi:pot-steam"], [/living|lounge|family/i, "mdi:sofa"], [/office|study/i, "mdi:desk"], [/bed|guest/i, "mdi:bed"], [/laundry|utility/i, "mdi:washing-machine"], [/hall|entry|entrance|corridor/i, "mdi:door"], [/garage/i, "mdi:garage"]];
+const HOUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l7-6 7 6v8h-4.500v-5h-5v5H5z" fill="currentColor"/></svg>';
 const BADGE = {
   done: ["#34c759", "M5 12.5l4.5 4.5L19 7.5", "Finished"],
   cut: ["#f5a524", "M12 6v8M12 18.5v.1", "Interrupted"],
@@ -490,7 +505,7 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .mapbox img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .mapbox { container-type: size; }
 .plan { position: relative; width: min(100cqw, 100cqh * var(--r)); }
-.plan svg { position: absolute; inset: 0; width: 100%; height: 100%; } .plan polygon[data-act] { cursor: pointer; }
+.plan > svg { position: absolute; inset: 0; width: 100%; height: 100%; } .plan polygon[data-act] { cursor: pointer; }
 .lb { position: absolute; transform: translate(-50%,-50%); padding: 5px 10px; border-radius: 15px; font-size: 13px; font-weight: 500; line-height: 1.15; text-align: center; width: max-content; max-width: 92px; background: rgba(0,0,0,.4); }
 .lb[aria-pressed=true] { background: #fff; color: #0a2a52; }
 .swap { min-height: 44px; padding: 0 18px; border-radius: 22px; background: rgba(255,255,255,.1); font-size: 15px; flex-shrink: 0; } .hint + .swap { margin-left: 0; }
@@ -543,23 +558,57 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .ti:not(:last-child)::before { content: ""; position: absolute; left: 128px; top: 12px; bottom: -8px; width: 2px; background: #1b8cf5; }
 .fn { font-size: 15px; line-height: 1.45; color: rgba(255,255,255,.6); }
 
-.narrow.app { width: 100%; height: auto; border-radius: 24px; }
+.gl em { font-style: normal; color: #1b8cf5; margin-left: 10px; }
+.px, .gly, .ri, .narrow .swap span { display: none; } .swap svg { display: none; }
+.modes { display: flex; gap: 22px; overflow-x: auto; border-bottom: 1px solid rgba(255,255,255,.14); } .modes button { flex: 1 0 auto; font-size: 15px; font-weight: 600; padding: 4px 0 12px; border-bottom: 3px solid transparent; }
+.modes [aria-pressed=true] { color: #1b8cf5; border-color: #1b8cf5; }
+.seg, .track { grid-auto-flow: column; grid-auto-columns: 1fr; grid-template-columns: none; border-radius: 26px; background: #34353b; gap: 0; } .seg button { border-radius: 22px; display: grid; place-items: center; color: rgba(255,255,255,.6); } .seg button[aria-pressed=true] { background: #66676b; color: #fff; }
+.more { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } .more button { font-size: 13px; padding: 7px 14px; border-radius: 16px; background: #2a2b2f; color: rgba(255,255,255,.75); } .more [aria-pressed=true] { background: #66676b; color: #fff; }
+.track { display: grid; padding: 4px; } .track button { height: 40px; display: grid; place-items: center end; } .track button:not(.in)::after { content: ""; width: 4px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.25); justify-self: center; }
+.track .in { background: #66676b; } .track .in:first-child { border-radius: 20px 0 0 20px; } .track [aria-pressed=true] { border-radius: 0 20px 20px 0; } .track .in[aria-pressed=true]:first-child { border-radius: 20px; } .track i { width: 32px; height: 32px; margin-right: 4px; border-radius: 50%; background: #a9aaae; }
+.sheet { display: flex; flex-direction: column; padding: 0; overflow: hidden; } .sum { padding: 24px 30px 14px; border-bottom: 1px solid rgba(255,255,255,.08); } .sum .tags { margin-bottom: 0; } .line { flex: 1; min-height: 0; padding: 22px 30px; } .gap { flex: 1; } .stats { margin: 0; flex-shrink: 0; } .stats span { margin-left: 4px; }
+.tg { margin-left: auto; display: flex; align-items: center; gap: 6px; color: #1b8cf5; font-size: 20px; font-weight: 400; } .sub { display: block; font-size: .85em; color: rgba(255,255,255,.55); margin-top: 6px; }
+.ti .d { width: 14px; height: 14px; margin-top: 5px; } .ti.m .d { width: 24px; height: 24px; margin-top: 0; display: grid; place-items: center; }
+
+/* Phone: the Roborock app's own layout and sizes (its screen is 360 wide; _fit scales it) */
+.narrow.app { width: 360px; height: auto; border-radius: 20px; background: radial-gradient(260px 330px at 100% 6%, #12281a 0%, rgba(18,40,26,0) 100%), radial-gradient(300px 220px at 25% 0%, #14202b 0%, rgba(20,32,43,0) 100%), #000; }
+.narrow.app.plain { background: #000; }
 .narrow .home, .narrow .map, .narrow .hist { position: static; }
-.narrow .home { flex-direction: column; padding: 18px; gap: 16px; } .narrow .lc { width: auto; }
-.narrow .rc { order: -1; gap: 16px; flex: none; } .narrow .robot { height: 250px; }
-.narrow .head { margin-top: 4px; } .narrow .title { font-size: 32px; } .narrow .stat { font-size: 18px; }
-.narrow .enter { height: 56px; padding: 0 22px; font-size: 20px; } .narrow .row { margin-top: 0; } .narrow .pill { font-size: 16px; padding: 0 16px; gap: 10px; }
-.narrow .tile { flex-basis: 160px; height: 132px; padding: 16px; border-radius: 24px; } .narrow .tile.n { flex-basis: 130px; } .narrow .nm { font-size: 17px; }
-.narrow .info { font-size: 17px; padding: 12px 18px; min-height: 60px; } .narrow .parts { padding: 16px 18px; }
-.narrow .map { padding: 12px 14px 16px; } .narrow .mb { flex-direction: column; } .narrow .mapbox { flex: none; height: min(105vw, 520px); }
-.narrow .mr { width: auto; } .narrow .mt { font-size: 24px; } .narrow .hint { display: none; } .narrow .mh { gap: 8px; } .narrow .rooms { max-height: none; } .narrow .lb { font-size: 11px; padding: 4px 7px; max-width: 72px; } .narrow .swap { margin-left: auto; font-size: 13px; padding: 0 14px; } .narrow .rts { gap: 12px; }
-.narrow .panel, .narrow .hs, .narrow .sheet { overflow: visible; }
-.narrow .hb { flex-direction: column; padding: 0 14px 18px; gap: 18px; } .narrow .hh { min-height: 64px; padding: 0 10px; }
-.narrow .hs { width: auto; gap: 14px; } .narrow .tot { flex-direction: row; justify-content: space-between; gap: 14px; padding: 0 8px; } .narrow .htabs { gap: 26px; margin: 10px 8px 0; } .narrow .htabs button { font-size: 24px; } .narrow .hside:not(.shot) { display: none; } .narrow .stats b { font-size: 38px; } .narrow .one .hb { padding: 0 14px 18px; } .narrow .shot img { max-height: 60vh; }
-.narrow .tn b, .narrow .tn.big b { font-size: 34px; } .narrow .tn span { font-size: 16px; } .narrow .tl { font-size: 14px; }
-.narrow .run { min-height: 92px; padding: 12px 16px; gap: 16px; border-radius: 26px; } .narrow .rw { font-size: 21px; } .narrow .rk { font-size: 15px; }
-.narrow .sheet { padding: 18px 16px; border-radius: 26px; } .narrow .sh { font-size: 21px; } .narrow .tags { margin-left: 0; font-size: 16px; }
-.narrow .ti { grid-template-columns: 82px 22px minmax(0,1fr); gap: 0 10px; font-size: 16px; } .narrow .ti.m b { font-size: 18px; } .narrow .ti:not(:last-child)::before { left: 102px; }
+.narrow .home { flex-direction: column; padding: 16px 0 14px; gap: 0; } .narrow .lc, .narrow .rc { display: contents; }
+.narrow .pill { order: 1; margin-left: 23px; min-height: 30px; padding: 0 12px; gap: 7px; font-size: 12px; background: #2a2a2c; color: rgba(255,255,255,.8); } .narrow .pill svg { width: 14px; height: 14px; } .narrow .pill i { height: 9px; }
+.narrow .pic { order: 2; flex: none; margin: 6px 0 14px; } .narrow .robot { height: 223px; }
+.narrow .head { order: 3; margin: 0 15px 0 19px; align-items: center; gap: 12px; } .narrow .title { font-size: 22.5px; letter-spacing: 0; } .narrow .stat { font-size: 12px; gap: 7px; margin-top: 5px; } .narrow .stat svg { width: 11px; height: 14px; }
+.narrow .enter { height: 41px; padding: 0 11px 0 12px; font-size: 13.5px; font-weight: 400; gap: 5px; background: #0091ff; } .narrow .enter svg { width: 13px; height: 13px; }
+.narrow .ctl { order: 4; margin: 16px 11px 0; gap: 8px; } .narrow .ctl.idle { display: none; } .narrow .ctl button { height: 45px; font-size: 13.5px; background: #2c2c2e; } .narrow .ctl svg { width: 18px; height: 18px; }
+.narrow .row { order: 5; margin: 24px 0 0; padding: 0 11px; gap: 8px; } .narrow .card { background: #2c2c2e; }
+.narrow .row .tile, .narrow .row .tile.n { flex: 0 0 139px; height: 99px; border-radius: 19px; padding: 11px 11px 15px 15px; } .narrow .row .tile.mid { flex-basis: 112px; padding: 0; align-items: center; justify-content: center; gap: 9px; }
+.narrow .mid .top { width: auto; height: auto; } .narrow .mid .pl { width: auto; height: auto; background: none; margin: 0; } .narrow .mid .pl svg { width: 22px; height: 22px; } .narrow .tile.mid .nm { font-size: 14.5px; }
+.narrow .sw { display: none; } .narrow .gly { display: block; width: 24px; height: 24px; } .narrow .tile .top { height: 41px; } .narrow .pl { width: 41px; height: 41px; background: #3a3a3c; } .narrow .pl svg { width: 15px; height: 15px; } .narrow .nm { font-size: 11.5px; font-weight: 400; }
+.narrow .info { order: 6; margin: 9px 11px 0; min-height: 45px; border-radius: 22px; padding: 8px 19px; gap: 9px; font-size: 13.5px; } .narrow .info svg { width: 18px; height: 18px; }
+.narrow .parts { order: 7; margin: 9px 11px 0; border-radius: 22px; padding: 12px 16px; gap: 12px 14px; grid-template-columns: repeat(3, 1fr); } .narrow .pt { gap: 4px; } .narrow .pn { font-size: 10.5px; min-height: 26px; } .narrow .pv { font-size: 14px; font-weight: 500; } .narrow .rs { width: 26px; height: 26px; } .narrow .rs svg { width: 12px; height: 12px; } .narrow .bar { height: 3px; }
+.narrow .map { padding: 12px 11px 11px; gap: 0; } .narrow .mh { gap: 4px; } .narrow .icon { width: 30px; height: 40px; } .narrow .icon svg { width: 21px; height: 21px; } .narrow .mt { font-size: 22.5px; font-weight: 400; } .narrow .ms { font-size: 11.5px; } .narrow .hint { display: none; }
+.narrow .swap { margin-left: auto; width: 36px; height: 36px; min-height: 0; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(255,255,255,.1); } .narrow .swap svg { display: block; }
+.narrow .mb { flex-direction: column; gap: 14px; } .narrow .mapbox { flex: none; height: 340px; margin: 18px 22px 0; } .narrow .plan polygon:not(.on) { stroke: #6d747e; stroke-width: 2px; } .narrow .plan polygon.on { stroke-width: 4px; }
+.narrow .lb { display: flex; align-items: center; gap: 2px; max-width: 80px; padding: 6px 2px; font-size: 10px; font-weight: 400; background: none; color: var(--ink); } .narrow .lb[aria-pressed=true] { background: none; color: var(--ink); font-weight: 600; } .narrow .rn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.narrow .ri { display: grid; place-items: center; flex-shrink: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); color: #fff; } .narrow .ri svg { width: 8px; height: 8px; } .narrow .ri ha-icon { --mdc-icon-size: 8px; display: flex; }
+.narrow .rooms { max-height: none; gap: 7px; justify-content: center; } .narrow .rm { min-height: 36px; padding: 0 13px; font-size: 12px; } .narrow .note { font-size: 12.5px; padding: 12px 15px; border-radius: 18px; }
+.narrow .rts { margin: 20px 13px 0; gap: 13px 10px; } .narrow .rts .tile { height: 105px; border-radius: 16px; padding: 14px 13px; background: #1c1c1e; } .narrow .rts .nm { font-size: 13.5px; font-weight: 700; } .narrow .rts .top { height: 26px; } .narrow .rts .pl { width: 32px; height: 32px; }
+.narrow .mr { width: auto; } .narrow .tray { padding: 0; gap: 0; border-radius: 22px; background: #1c1c1e; box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); } .narrow .tabs { height: 61px; align-items: center; padding: 0 12px; justify-content: space-around; }
+.narrow .tab { position: relative; height: 40px; font-size: 13.5px; border: none; color: rgba(255,255,255,.88); } .narrow .tab[aria-selected=true]::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 8px; height: 2px; margin-left: -4px; border-radius: 1px; background: #0091ff; }
+.narrow .ctr { height: 81px; border-radius: 22px; background: #2c2c2e; box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); } .narrow .side { height: 76px; font-size: 11.5px; gap: 7px; color: rgba(255,255,255,.88); } .narrow .side svg { width: 24px; height: 24px; }
+.narrow .go { width: 75px; height: 75px; margin-top: -20px; border: 8px solid #4a639c; background: #30333b; color: #5d95e8; box-shadow: 0 4px 14px rgba(0,0,0,.45); } .narrow .go svg { width: 30px; height: 30px; } .narrow .go[aria-disabled=true] { color: rgba(93,149,232,.45); }
+.narrow .msg { position: absolute; top: 66px; left: 24px; right: 24px; min-height: 0; padding: 9px 14px; border-radius: 16px; background: #1c1c1e; font-size: 12px; } .narrow .msg:empty { display: none; }
+.narrow .panel { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; top: 60px; border-radius: 22px 22px 0 0; background: linear-gradient(#1a1f2b, #1d1d1f 60%); padding: 20px 16px; gap: 24px; } .narrow .px { display: grid; place-items: center; align-self: flex-end; width: 28px; height: 28px; border-radius: 50%; background: #33363f; margin-bottom: -14px; }
+.narrow .modes button { font-size: 13.5px; } .narrow .gl { font-size: 13.5px; color: rgba(255,255,255,.88); margin-bottom: 9px; } .narrow .gl em { font-size: 11.5px; } .narrow .seg, .narrow .track { border-radius: 19px; padding: 2px; } .narrow .seg button { min-height: 34px; border-radius: 17px; } .narrow .track button { height: 34px; } .narrow .track i { width: 28px; height: 28px; margin-right: 3px; }
+.narrow .hh { position: relative; justify-content: center; min-height: 58px; padding: 0; } .narrow .hh .icon { position: absolute; left: 10px; } .narrow .hh h1 { font-size: 15px; font-weight: 400; }
+.narrow .hb, .narrow .one .hb { position: relative; flex-direction: column; padding: 0 0 14px; gap: 0; } .narrow .hs { width: auto; overflow: visible; gap: 11px; padding: 0 23px; } .narrow .hside { position: absolute; top: 12px; right: 16px; width: 150px; } .narrow .hside .robot { height: 190px; }
+.narrow .tot { gap: 14px; padding: 8px 0 0 22px; min-height: 200px; } .narrow .tn { gap: 4px; } .narrow .tn b { font-size: 21px; font-weight: 400; } .narrow .tn.big b { font-size: 46px; letter-spacing: 0; } .narrow .tn span { font-size: 13px; color: rgba(255,255,255,.55); } .narrow .tl { font-size: 11.5px; margin-top: 5px; color: rgba(255,255,255,.55); }
+.narrow .htabs { gap: 16px; margin: 12px 0 8px; } .narrow .htabs button { font-size: 17px; }
+.narrow .run { min-height: 70px; border-radius: 18px; padding: 8px 16px; gap: 16px; background: #222223; } .narrow .badge { width: 19px; height: 19px; } .narrow .badge svg { width: 11px; height: 11px; } .narrow .run .w { gap: 5px; } .narrow .rw { font-size: 17px; } .narrow .rk { font-size: 12.5px; gap: 3px 10px; } .narrow .rk i, .narrow .tags i { height: 9px; } .narrow .run > svg { width: 14px; height: 14px; opacity: .5; } .narrow .empty { font-size: 13px; }
+.narrow .one .hside { position: static; width: auto; flex: none; margin: 10px 0 16px; } .narrow .det .hside { display: none; } .narrow .shot img { width: 270px; max-height: 330px; }
+.narrow .sheet { margin: 0 10px; border-radius: 30px; } .narrow .sum { padding: 20px 19px 14px; border: none; } .narrow .sh { font-size: 16.5px; gap: 6px; } .narrow .tg { font-size: 13px; gap: 4px; } .narrow .tg svg { width: 13px; height: 13px; } .narrow .tags { font-size: 11.5px; margin: 7px 0 0 25px; gap: 4px 7px; } .narrow .line { padding: 14px 19px 6px; }
+.narrow .stats { border-radius: 30px; padding: 24px 0; background: #2c2c2e; } .narrow .stats b { font-size: 34px; font-weight: 400; } .narrow .stats span { font-size: 11px; margin-left: 2px; } .narrow .stats div div { font-size: 11.5px; }
+.narrow .ti { grid-template-columns: 52px 16px minmax(0,1fr); gap: 0 11px; font-size: 11.5px; padding-bottom: 24px; } .narrow .ti .t { padding-top: 1px; } .narrow .ti.m b { font-size: 13.5px; } .narrow .ti .d { width: 8px; height: 8px; margin-top: 4px; } .narrow .ti.m .d { width: 15px; height: 15px; margin-top: 0; } .narrow .ti.m .d svg { width: 9px; height: 9px; } .narrow .ti:not(:last-child)::before { left: 70px; width: 1px; top: 8px; } .narrow .fn { font-size: 11px; }
 .err { padding: 18px 20px; border-radius: 16px; background: #202125; color: #fff; font-size: 16px; line-height: 1.45; }
 `;
 
@@ -815,7 +864,9 @@ export class Saros20Card extends Base {
     if (!app || !w || !app.classList.contains("app")) return;
     const narrow = w < 900;
     app.classList.toggle("narrow", narrow);
-    app.style.zoom = narrow ? "" : Math.min(1, w / 1240).toFixed(4);
+    // phone sizes are the app's own, for a screen 360 wide; the wide layout is 1240 wide
+    app.style.zoom = (narrow ? Math.min(1.5, w / 360) : Math.min(1, w / 1240)).toFixed(4);
+    if (this._narrow !== narrow) { this._narrow = narrow; if (this._ui.open !== null) this._draw(); }
   }
 
   _draw() {
@@ -895,7 +946,7 @@ export class Saros20Card extends Base {
   }
 
   _routineTile(id, i) {
-    return this._btn("routine", `<span class="top"><span class="sw" style="background:rgb(${TINTS[i % TINTS.length]})"></span><span class="pl">${ICON.play}</span></span><span class="nm">${esc(this._short(id))}</span>`,
+    return this._btn("routine", `<span class="top"><span class="sw" style="background:rgb(${TINTS[i % TINTS.length]})"></span>${/mop|wash|wisch|dweil|lava|serpill/i.test(this._short(id)) ? GLYPH.mop : GLYPH.vac}<span class="pl">${ICON.play}</span></span><span class="nm">${esc(this._short(id))}</span>`,
       { cls: "card tile", arg: id, off: this._hass.states[id]?.state === "unavailable" });
   }
 
@@ -922,20 +973,32 @@ export class Saros20Card extends Base {
       return `<div class="pt"><div class="pn"><span>${p.name}</span>${p.reset ? this._btn("reset", ICON.reset, { cls: "rs", arg: p.reset, label: `Reset ${p.name}` }) : ""}</div>${this._btn("more", pct === null ? "—" : `${pct}%`, { cls: "pv", arg: p.id, label: `${p.name} details`, attrs: `style="color:${c}"` })}<div class="bar"><i style="width:${pct || 0}%;background:${c}"></i></div></div>`;
     }).join("");
     const top = (ic) => `<span class="top"><span class="pl">${ic}</span></span>`;
-    return `<div class="app"><div class="home"><div class="lc"><div class="pic">${this._picture()}</div><div class="ctl">`
+    return `<div class="app"><div class="home"><div class="lc"><div class="pic">${this._picture()}</div><div class="ctl${st.act === "start" ? " idle" : ""}">`
       + this._btn("hold", (st.held ? ICON.play : ICON.pause) + (st.held ? "Resume" : "Pause"), { arg: st.held ? "resume" : "pause", off: st.waiting || (st.act !== "pause" && st.act !== "resume") })
       + this._btn("dock", `${ICON.dock}Dock`, { off: st.offline })
       + `</div></div><div class="rc">${this._btn("history", ICON.clock + pill + ICON.chev, { cls: "pill", label: "Cleaning history" })}`
       + `<div class="head"><div><div class="title">${esc(this._title())}</div><div class="stat">${this._statusLine()}</div></div>${this._btn("map", `Enter${ICON.chev}`, { cls: "enter" })}</div>`
-      + `<div class="row" data-keep="row">${this._btn("full", `${top(ICON.play)}<span class="nm">Clean</span>`, { cls: "card tile n", off: st.waiting || st.act !== "start" })}`
+      + `<div class="row" data-keep="row">${this._btn("full", `${top(ICON.play)}<span class="nm">Clean</span>`, { cls: "card tile n mid", off: st.waiting || st.act !== "start" })}`
       + this._routines().map((id, n) => this._routineTile(id, n)).join("")
-      + this._btn("rooms", `${top(ICON.menu)}<span class="nm">More</span>`, { cls: "card tile n" }) + "</div>"
+      + this._btn("rooms", `${top(ICON.menu)}<span class="nm">More</span>`, { cls: "card tile n mid" }) + "</div>"
       + `<div class="card info" role="status">${icon}<span>${info}</span></div>`
       + (parts ? `<div class="card parts">${parts}</div>` : "") + "</div></div></div>";
   }
 
+  /** One setting: its name, its value in blue, then icons for the usual levels and words for the rest. */
   _choices(title, st, options, act, current, label) {
-    return `<div><div class="gl">${title}</div><div class="seg">${options.map((o) => this._btn(act, esc(label(o)), { arg: o, attrs: `aria-pressed="${o === current}"`, off: BAD.includes(st.state) })).join("")}</div></div>`;
+    const icons = LEVEL_ICON[act] || {}, order = Object.keys(icons), off = BAD.includes(st.state);
+    const one = (o, body) => this._btn(act, body, { arg: o, label: label(o), attrs: `aria-pressed="${o === current}"`, off });
+    const main = order.filter((o) => options.includes(o)), rest = options.filter((o) => !main.includes(o));
+    const value = off || current === undefined || current === null ? "" : `<em>${esc(label(current))}</em>`;
+    let body;
+    if (act === "water") {
+      // lowest to highest, as Home Assistant lists them: a filled track like the app's slider
+      const at = options.indexOf(current);
+      body = `<div class="track">${options.map((o, k) => this._btn(act, k === at ? "<i></i>" : "", { cls: k <= at ? "in" : "", arg: o, label: label(o), attrs: `aria-pressed="${o === current}" title="${esc(label(o))}"`, off })).join("")}</div>`;
+    } else if (act === "mode") body = `<div class="modes scroll">${options.map((o) => one(o, esc(label(o)))).join("")}</div>`;
+    else body = (main.length ? `<div class="seg">${main.map((o) => one(o, icons[o])).join("")}</div>` : "") + (rest.length ? `<div class="more">${rest.map((o) => one(o, esc(label(o)))).join("")}</div>` : "");
+    return `<div class="set ${act}">${act === "mode" ? "" : `<div class="gl">${title}${value}</div>`}${body}</div>`;
   }
 
   _mapScreen() {
@@ -953,7 +1016,7 @@ export class Saros20Card extends Base {
       const plan = live ? null : this._plan(url);
       const pic = plan === null ? this._picOf("map", url) : null;
       const shown = plan ? this._planView(plan, rooms, picked, roomTab) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? "" : '<div class="note">No map from the robot yet.</div>';
-      swap = url && (plan || live) ? this._btn("live", live ? "Show rooms" : "Show robot map", { cls: "swap", arg: live ? "" : "1" }) : "";
+      swap = url && (plan || live) ? this._btn("live", `<span>${live ? "Show rooms" : "Show robot map"}</span>${svg(18, '<path d="M3 6.5L9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>')}`, { cls: "swap", arg: live ? "" : "1", label: live ? "Show rooms" : "Show robot map" }) : "";
       left = `<div class="mapbox">${shown}</div>`;
       // rooms that have no shape to tap get a button
       const chips = plan === undefined ? [] : rooms.filter((r) => !plan?.rooms.some((x) => x.area === r.id));
@@ -967,9 +1030,11 @@ export class Saros20Card extends Base {
     let panel = "";
     if (u.panel) {
       if (mode) panel += this._choices("Mode", mode, mode.attributes.options || [], "mode", mode.state, (o) => this._text(mode, o));
-      if (fans.length) panel += this._choices("Suction", vac, fans, "fan", vac.attributes.fan_speed, fanName);
-      if (water?.attributes.options?.length) panel += this._choices("Water", water, water.attributes.options, "water", water.state, (o) => this._text(water, o));
-      panel = panel && `<div class="panel scroll" data-keep="panel">${panel}</div>`;
+      if (fans.length) panel += this._choices("Suction Power", vac, fans, "fan", vac.attributes.fan_speed, fanName);
+      if (water?.attributes.options?.length) panel += this._choices("Water Flow", water, water.attributes.options, "water", water.state, (o) => this._text(water, o));
+      const route = this._s("route");
+      if (route?.attributes.options?.length) panel += this._choices("Route", route, route.attributes.options, "route", route.state, (o) => this._text(route, o));
+      panel = panel && `<div class="panel scroll" data-keep="panel">${this._btn("panel", svg(18, '<path d="M6 6l12 12M18 6L6 18"/>'), { cls: "px", arg: "close", label: "Close settings" })}${panel}</div>`;
     }
     const start = st.act === "start";
     const ready = !st.offline && !st.waiting && (!start || u.tab === "Full" || (roomTab && n > 0));
@@ -981,7 +1046,7 @@ export class Saros20Card extends Base {
       + `<div class="ctr">${this._btn("panel", ICON.mode + esc(mode ? this._text(mode) : "Settings"), { cls: "side", attrs: `aria-expanded="${u.panel}"` })}`
       + this._btn("go", st.busy ? ICON.pause : ICON.play, { cls: "go", arg: st.act, label, off: !ready })
       + this._btn("dock", `${ICON.dock}Dock`, { cls: "side", off: st.offline })
-      + `</div><div class="msg" role="status">${esc(u.msg)}</div></div></div></div></div></div>`;
+      + `</div><div class="msg" role="status">${esc(u.msg)}</div></div></div></div></div></div>`; // on a phone .msg is a bubble over the map
   }
 
   _planView(plan, rooms, picked, tap) {
@@ -991,11 +1056,14 @@ export class Saros20Card extends Base {
     for (const r of plan.rooms) {
       const room = rooms.find((x) => x.id === r.area), on = !!(tap && room && picked.includes(room.id));
       const dim = tap && picked.length && !on;
-      shapes += `<polygon points="${r.points}"${tap && room ? ` data-act="pick" data-arg="${esc(room.id)}" data-key="shape${r.n}"` : ""} fill="rgba(${r.rgb},${dim ? 0.25 : 1})" stroke="${on ? "#fff" : "#000"}" stroke-width="${on ? 7 : 3}" vector-effect="non-scaling-stroke"/>`;
+      shapes += `<polygon points="${r.points}"${tap && room ? ` data-act="pick" data-arg="${esc(room.id)}" data-key="shape${r.n}"` : ""} fill="rgba(${r.rgb},${dim ? 0.25 : 1})" class="${on ? "on" : ""}" stroke="${on ? "#fff" : "#000"}" stroke-width="${on ? 7 : 3}" vector-effect="non-scaling-stroke"/>`;
       if (!room || named.has(room.id)) continue;
       named.add(room.id);
-      const at = `style="left:${((r.x / plan.w) * 100).toFixed(2)}%;top:${((r.y / plan.h) * 100).toFixed(2)}%"`;
-      labels += tap ? this._btn("pick", esc(room.name), { cls: "lb", arg: room.id, attrs: `aria-pressed="${on}" ${at}` }) : `<span class="lb" ${at}>${esc(room.name)}</span>`;
+      const ink = dim ? "rgba(255,255,255,.7)" : `rgb(${r.rgb.split(",").map((c) => Math.round(c * 0.3)).join()})`;
+      const icon = this._hass.areas?.[room.id]?.icon || ROOM_ICON.find(([re]) => re.test(room.name))?.[1];
+      const name = `<span class="ri">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : HOUSE}</span><span class="rn">${esc(room.name)}</span>`;
+      const at = `style="--ink:${ink};left:${((r.x / plan.w) * 100).toFixed(2)}%;top:${((r.y / plan.h) * 100).toFixed(2)}%"`;
+      labels += tap ? this._btn("pick", name, { cls: "lb", arg: room.id, attrs: `aria-pressed="${on}" ${at}` }) : `<span class="lb" ${at}>${name}</span>`;
     }
     return `<div class="plan" style="aspect-ratio:${plan.w}/${plan.h};--r:${plan.w / plan.h}"><svg viewBox="0 0 ${plan.w} ${plan.h}" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>${labels}</div>`;
   }
@@ -1031,23 +1099,27 @@ export class Saros20Card extends Base {
 
   _runScreen(r) {
     const items = [], shot = this._shotOf(r);
-    const at = (s, what, main) => items.push([s, `<div class="ti ${main ? "m" : ""}"><span class="t">${esc(this._clock(r.begin + s))}</span><span class="d"></span><b>${esc(what)}</b></div>`]);
+    const push = (s, html) => items.push([s, html]);
+    const big = (s, what) => push(s, `<div class="ti m"><span class="t">${esc(this._clock(r.begin + s))}</span><span class="d">${svg(12, '<path d="M5 12.5l4.5 4.5L19 7.5" stroke="#fff" stroke-width="3.6"/>')}</span><b>${esc(what)}</b></div>`);
+    const small = (s, what) => push(s, `<div class="ti"><span class="t"></span><span class="d"></span><b>${esc(what)}<span class="sub">${esc(this._clock(r.begin + s))}</span></b></div>`);
     const count = (v) => r.events.filter((e) => e.v === v && r.begin + e.s <= r.end + (v === "paused" ? 0 : 240)).length;
     if (r.events.length) {
-      at(0, r.cruise ? "Cruise started" : r.routine ? `Started ${r.routine}` : "Started cleaning", true);
-      r.steps.forEach((s) => at(s.s, s.v, true));
-      r.events.forEach((e) => EVENT_TEXT[e.v] && at(e.s, EVENT_TEXT[e.v]));
-      at(r.end - r.begin, r.cruise ? "Cruise finished" : r.ok ? "Cleaning finished" : "Ended", true);
+      big(0, r.cruise ? "Start cruise" : r.routine ? `Start ${r.routine}` : "Start cleaning");
+      r.steps.forEach((s) => big(s.s, `Clean ${s.v}`));
+      r.events.forEach((e) => EVENT_TEXT[e.v] && small(e.s, EVENT_TEXT[e.v]));
+      big(r.end - r.begin, r.cruise ? "Cruise finished" : r.ok ? "Finished cleaning" : "Ended");
       items.sort((a, b) => a[0] - b[0]);
     }
     const tags = [`<span>${esc(r.cruise ? "Cruise" : r.routine ? `Routine · ${r.routine}` : "Clean")}</span>`];
-    for (const [v, t] of [["emptying_the_bin", "Bin emptied"], ["washing_the_mop", "Mop washed"], ["paused", "Paused"]]) if (count(v)) tags.push(`<span>${t} ×${count(v)}</span>`);
-    const head = r.cruise ? "Cruise" : r.ok === true ? "Cleaning finished" : r.ok === false ? "Cleaning interrupted" : "Clean";
-    return `<div class="app plain"><div class="hist one"><div class="hh">${this._btn("list", ICON.back, { cls: "icon", label: "Back to history" })}<h1>${esc(this._day(r.begin))}</h1></div><div class="hb">${shot ? `<div class="hside shot"><img src="${esc(shot)}" alt="Map after this clean"></div>` : `<div class="hside">${this._picture()}</div>`}`
-      + `<div class="sheet scroll" data-keep="run"><div class="sh">${badge(r)}<span>${head}</span></div><div class="tags">${tags.join("<i></i>")}</div>`
-      + (items.length ? `<div>${items.map((x) => x[1]).join("")}</div><div class="fn">${r.steps.length ? "Room times come from where the robot was, so they are approximate." : ""}</div>` : '<div class="fn">No timeline: Home Assistant has no status history for this clean.</div>')
-      + `<div class="stats">${[[r.mins, "min", "Cleaning Time", (v) => this._mins(v)], [r.area, this._unit("area", "m²"), "Cleaning Area", (v) => v]].map(([v, unit, label, f]) => `<div><b>${isNaN(v) ? "–" : esc(round(f(v)))}</b><span> ${unit}</span><div>${label}</div></div>`).join("")}</div>`
-      + "</div></div></div></div>";
+    for (const [v, t] of [["emptying_the_bin", "Dust collection"], ["washing_the_mop", "Mop wash"], ["paused", "Pause"]]) if (count(v)) tags.push(`<span>${t} x ${count(v)}</span>`);
+    const head = r.cruise ? "Cruise" : r.ok === true ? "Finished cleaning" : r.ok === false ? "Cleaning interrupted" : "Clean";
+    // like the app, a phone shows the map first and the timeline on request
+    const show = this._ui.details ?? !(this._narrow && shot);
+    const toggle = this._btn("details", `${show ? "Hide" : "Details"}${svg(16, `<path d="${show ? "M5 9l7 7 7-7" : "M5 15l7-7 7 7"}"/>`)}`, { cls: "tg", arg: show ? "" : "1", attrs: `aria-expanded="${show}"` });
+    const line = items.length ? `<div>${items.map((x) => x[1]).join("")}</div>${r.steps.length ? '<div class="fn">Room times come from where the robot was, so they are approximate.</div>' : ""}` : '<div class="fn">No timeline: Home Assistant has no status history for this clean.</div>';
+    const stats = [[this._mins(r.mins), "min", "Cleaning Time"], [r.area, this._unit("area", "m²"), "Cleaning Area"]].map(([v, unit, label]) => `<div><b>${isNaN(v) ? "–" : esc(round(v))}</b><span>${unit}</span><div>${label}</div></div>`).join("");
+    return `<div class="app plain"><div class="hist one"><div class="hh">${this._btn("list", ICON.back, { cls: "icon", label: "Back to history" })}<h1>${esc(this._day(r.begin))}</h1></div><div class="hb${show ? " det" : ""}">${shot ? `<div class="hside shot"><img src="${esc(shot)}" alt="Map after this clean"></div>` : `<div class="hside">${this._picture()}</div>`}`
+      + `<div class="sheet"><div class="sum"><div class="sh">${badge(r)}<span>${head}</span>${toggle}</div><div class="tags">${tags.join("<i></i>")}</div></div>${show ? `<div class="line scroll" data-keep="run">${line}</div>` : '<div class="gap"></div>'}<div class="stats">${stats}</div></div></div></div></div>`;
   }
 
   /* ---- taps ---- */
@@ -1079,8 +1151,9 @@ export class Saros20Card extends Base {
       case "map": go("map"); break;
       case "rooms": go("map"); u.tab = this._routines().length ? "Routine" : "Room"; break;
       case "history": go("history"); this._loadRuns(); this._loadShots(); break;
-      case "open": u.open = Number(arg); break;
+      case "open": u.open = Number(arg); u.details = null; break;
       case "list": u.open = null; break;
+      case "details": u.details = arg === "1"; break;
       case "cruise": u.cruise = arg === "1"; break;
       case "tab": u.tab = arg; u.msg = ""; break;
       case "live": u.live = arg === "1"; break;
@@ -1091,6 +1164,7 @@ export class Saros20Card extends Base {
       case "dock": vac("return_to_base"); return;
       case "routine": this._call("button", "press", arg, {}, `Sent: ${this._short(arg)}`); return;
       case "mode": this._call("select", "select_option", i.mode, { option: arg }); return;
+      case "route": this._call("select", "select_option", i.route, { option: arg }); return;
       case "water": this._call("select", "select_option", i.water, { option: arg }); return;
       case "fan": vac("set_fan_speed", { fan_speed: arg }); return;
       case "reset": {
