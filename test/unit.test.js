@@ -18,7 +18,8 @@ test("a vacuum of another integration, or a missing one, is refused", () => {
 });
 test("only rooms of the loaded map are offered", () => {
   const h = makeHome(), ids = (maps, name, entry = h.entry) => roomsFrom(h, entry, maps, name).map((r) => r.id);
-  for (const maps of [h.maps, null]) { // null: the robot's own list could not be read
+  assert.deepEqual(ids(null, "Ground"), [], "the robot's own list could not be read: the saved one can be out of date");
+  for (const maps of [h.maps]) {
     assert.deepEqual(ids(maps, "Ground"), ["atelier", "pantry"]);
     assert.deepEqual(ids(maps, "Upstairs"), ["attic"]);
     assert.deepEqual(ids(maps, undefined), [], "two floors and no idea which: offer nothing");
@@ -26,14 +27,13 @@ test("only rooms of the loaded map are offered", () => {
   }
   const renamed = structuredClone(h.maps); renamed[1].name = "Attic floor"; // in the app, after the areas were mapped
   assert.deepEqual(ids(renamed, "Attic floor"), ["attic"]);
-  assert.deepEqual(ids(null, "Attic floor"), []);
   const gone = structuredClone(h.maps); delete gone[0].rooms[17];
   assert.deepEqual(ids(gone, "Ground"), ["atelier"], "a room the robot no longer has is not offered");
 });
 test("unnamed maps match Home Assistant's 'Map 0'", () => {
   const h = makeHome(), maps = [{ flag: 0, name: "", rooms: { 1: "x" } }, { flag: 1, name: null, rooms: { 1: "y" } }];
   const entry = { options: { vacuum: { area_mapping: { atelier: ["0_1"], attic: ["1_1"] }, last_seen_segments: [{ id: "0_1", group: "" }, { id: "1_1", group: "" }] } } };
-  for (const m of [maps, null]) assert.deepEqual(roomsFrom(h, entry, m, "Map 0").map((r) => r.id), ["atelier"]);
+  assert.deepEqual(roomsFrom(h, entry, maps, "Map 0").map((r) => r.id), ["atelier"]);
 });
 // a picture of w x h map cells, 4 pixels each; paint = [[colour, x0, y0, x1, y1], ...] in cells
 function picture(w, h, paint) {

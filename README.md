@@ -180,7 +180,7 @@ room's number to another room. The card leaves out rooms whose name changed sinc
 at the top switches between that and your rooms.
 
 **No reset buttons on the wear parts?** Home Assistant turns them off by default. Open the Roborock device,
-find the "Reset … consumable" buttons and enable them.
+find the "Reset … consumable" buttons and enable them. The one for the dock strainer needs Home Assistant 2026.6.
 
 **A new routine is missing?** Reload the Roborock integration.
 

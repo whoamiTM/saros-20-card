@@ -19,7 +19,7 @@ bp = yaml.load(FILE.read_text(), Loader)
 NOW = dt.datetime(2030, 3, 4, 10, 0, tzinfo=dt.timezone.utc)
 
 
-def run(end, job="off", ground="2030-03-04T09:59:50+00:00", up="2030-02-01T00:00:00+00:00"):
+def run(end, job="off", idle=130, ground="2030-03-04T09:59:50+00:00", up="2030-02-01T00:00:00+00:00"):
     states = {"binary_sensor.job": job, "image.ground": ground, "image.up": up}
     env = jinja2.Environment()
 
@@ -35,7 +35,10 @@ def run(end, job="off", ground="2030-03-04T09:59:50+00:00", up="2030-02-01T00:00
     show = lambda x: env.from_string(x).render(**v).strip() if isinstance(x, str) and "{" in x else x  # noqa: E731
 
     def holds(c):
-        return show(c["value_template"]) == "True" if c["condition"] == "template" else states[c["entity_id"]] == c["state"]
+        if c["condition"] == "template":
+            return show(c["value_template"]) == "True"
+        h, m, s = map(int, c.get("for", "0:0:0").split(":"))
+        return states[c["entity_id"]] == c["state"] and idle >= h * 3600 + m * 60 + s
 
     for k, x in bp["variables"].items():
         v[k] = show(x)
@@ -70,6 +73,7 @@ for what, got, want in [
     ("the last map is from before the clean ended by more than two minutes: nothing", run(JUST, ground="2030-03-04T09:57:30+00:00"), None),
     ("the last map came in just before the end: saved", run(JUST, ground="2030-03-04T09:58:30+00:00"), ("image.snapshot", "image.ground", NAME, "00:02:00")),
     ("a new clean is running: nothing", run(JUST, job="on"), None),
+    ("a short clean came and went during the wait: nothing, the map is that one's", run(JUST, idle=50, ground="2030-03-04T10:01:15+00:00"), None),
     ("an old clean coming back after a restart: nothing", run("2030-03-04T09:00:00+00:00"), None),
     ("not a time: nothing", run("garbage"), None),
     ("not fired by unknown or unavailable", bp["triggers"], [{"trigger": "state", "entity_id": "sensor.end", "not_to": ["unknown", "unavailable"]}]),

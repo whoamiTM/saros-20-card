@@ -125,8 +125,8 @@ test("a renamed map picture is still found; an unknown floor offers nothing", as
 });
 
 test("without the robot's own room list: picture and buttons, no shapes", async () => {
-  await b.open({ ...makeHome(), maps: null }, {}); await b.tap("map"); await wait(250);
-  assert.deepEqual(await b.run('[card.shadowRoot.querySelectorAll(".plan").length, card.shadowRoot.querySelectorAll(".rooms .rm").length, card.shadowRoot.querySelectorAll(".mapbox img").length]'), [0, 2, 1]);
+  await b.open({ ...makeHome(), maps: null }, {}); await b.tap("map"); await wait(250); assert.match(await b.text(), /Could not read your rooms/);
+  assert.deepEqual(await b.run('[card.shadowRoot.querySelectorAll(".plan").length, card.shadowRoot.querySelectorAll(".rooms .rm").length, card.shadowRoot.querySelectorAll(".mapbox img").length]'), [0, 0, 1], "the picture stays, but no room is offered on an old list");
 });
 
 test("rooms changed in the app are picked up when the map is opened", async () => {
@@ -158,7 +158,6 @@ test("no floor and no map picture unless exactly one fits", async () => {
   const look = async (change) => { const h = makeHome(); change(h); b.seen.length = 0; await b.open(h, {}); await b.tap("map"); await wait(200);
     return [b.seen.length, await b.run('card.shadowRoot.querySelectorAll("[data-act=pick]").length'), /which floor/.test(await b.text())]; };
   assert.deepEqual(await look((h) => { h.maps[1].name = "Ground"; h.names["image.robbi_og"] = "Ground"; }), [0, 0, true], "two floors with one name");
-  assert.deepEqual(await look((h) => { h.maps = null; h.entry.options.vacuum.last_seen_segments[2].group = "Ground"; h.names["image.robbi_og"] = "Ground"; }), [0, 0, true], "the same from the saved list");
   assert.deepEqual(await look((h) => { delete h.entities["select.robbi_karte"]; delete h.states["select.robbi_karte"]; }), [0, 0, true], "the floor sensor is disabled");
   const one = await look((h) => { delete h.entities["select.robbi_karte"]; delete h.states["select.robbi_karte"]; h.maps.pop(); delete h.entities["image.robbi_og"]; delete h.states["image.robbi_og"]; });
   assert.ok(one[0] > 0 && one[1] > 0 && !one[2], "one floor needs no name");
@@ -183,9 +182,6 @@ test("a floor's rooms or picture never stand in for another floor's", async () =
   assert.deepEqual(b.seen, []); assert.deepEqual(await b.run('[...card.shadowRoot.querySelectorAll("[data-act=pick]")].map((e) => e.dataset.key)'), ["pickattic"]);
   // the robot's list knows one floor only, and it is not the loaded one
   h = makeHome(); h.maps.pop(); h.states["select.robbi_karte"].state = "Upstairs"; await b.open(h, {}); await b.tap("map"); await wait(200);
-  assert.equal(await b.run('card.shadowRoot.querySelectorAll("[data-act=pick]").length'), 0);
-  // the saved list, when the robot's cannot be read: only the ground floor was ever mapped
-  h = makeHome(); h.maps = null; delete h.entry.options.vacuum.area_mapping.attic; h.states["select.robbi_karte"].state = "Upstairs"; await b.open(h, {}); await b.tap("map"); await wait(200);
   assert.equal(await b.run('card.shadowRoot.querySelectorAll("[data-act=pick]").length'), 0);
 });
 
@@ -275,4 +271,15 @@ test("a map renamed in the app: the card says to reload, not that there is no ma
   delete h.states["image.robbi_og"]; delete h.entities["image.robbi_og"];
   await b.open(h, {}); await b.tap("map"); await wait(200);
   assert.match(await b.text(), /Reload the Roborock integration/); assert.doesNotMatch(await b.text(), /No map from the robot yet/);
+});
+
+test("rooms are checked with the robot at the moment of sending, not when the page was opened", async () => {
+  const start = async (change) => { await b.open(makeHome(), {}); await b.tap("map"); await wait(200); await b.tap("pickatelier"); await all(); await b.run(change + "; 0"); await b.tap("gostart"); await wait(150); return [await sent(), await b.text()]; };
+  const [a, said] = await start('home.maps = [{ ...home.maps[0], rooms: { 16: "P", 17: "A" } }]'); // the page stayed open while the app swapped the rooms
+  assert.deepEqual(a, []); assert.match(said, /Not sent: your rooms changed/);
+  const [c, err] = await start("home.maps = null"); assert.deepEqual(c, []); assert.match(err, /Not sent: could not check your rooms/);
+  const [d] = await start('const ws = home.callWS; home.callWS = async (m) => { await new Promise((r) => setTimeout(r, 100)); return ws(m); }; card.shadowRoot.querySelector(".go").click()');
+  assert.deepEqual(d, [["vacuum.clean_area", "vacuum.robbi", { cleaning_area_id: ["atelier"] }]], "two quick presses are one clean");
+  const [e] = await start('const w = home.callWS; home.callWS = async (m) => { const r = await w(m); set("vacuum.robbi", "cleaning"); return r; }');
+  assert.deepEqual(e, [], "it started on something else during the check");
 });

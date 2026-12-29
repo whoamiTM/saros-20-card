@@ -52,10 +52,12 @@ conditions:
 actions:
   # the robot is on its way home; let the last map arrive
   - delay: "00:02:00"
-  # a new clean is already changing the map: better no picture than the wrong one
+  # still since that clean: a new one, even one that is over by now, has changed the map, and no
+  # picture is better than the wrong one. The robot reports the end within seconds of stopping.
   - condition: state
     entity_id: !input cleaning
     state: "off"
+    for: "00:01:45"
   - variables:
       # the floor just cleaned = the map updated last, and not before the clean was ending: Home
       # Assistant keeps an old picture without a word when it cannot fetch a new one. A reload stamps all maps alike: then it

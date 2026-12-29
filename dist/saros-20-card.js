@@ -144,19 +144,12 @@ const called = (list, name, nameOf) => {
   return x.length === 1 ? x[0] : undefined;
 };
 
-/** The floor the robot has loaded: { flag, rooms } or null when that is not certain. `maps` is
- *  the robot's own list (roborock.get_maps). The list Home Assistant saved when the areas were
- *  mapped can be out of date: it only serves when the robot's own cannot be read, and then the
- *  room numbers stay unknown (rooms: null). */
-function floorOf(entry, maps, mapName) {
-  if (maps) {
-    const m = called(maps, mapName, (x) => x.name || `Map ${x.flag}`);
-    return !m ? null : { flag: String(m.flag), rooms: new Set(Object.keys(m.rooms || {}).map(Number)), names: m.rooms || {} };
-  }
-  const opt = entry?.options?.vacuum || {}, flagOf = (seg) => String(seg).split("_")[0];
-  const floors = new Map((opt.last_seen_segments || []).map((x) => [`${flagOf(x.id)}|${x.group || `Map ${flagOf(x.id)}`}`, x]));
-  const seg = called([...floors.values()], mapName, (x) => x.group || `Map ${flagOf(x.id)}`);
-  return seg ? { flag: flagOf(seg.id), rooms: null } : null;
+/** The floor the robot has loaded: { flag, rooms, names }, or null when that is not certain. `maps`
+ *  is the robot's own list (roborock.get_maps). The one Home Assistant saved when the areas were
+ *  matched can be out of date, so nothing is ever offered on its word alone. */
+function floorOf(maps, mapName) {
+  const m = maps && called(maps, mapName, (x) => x.name || `Map ${x.flag}`);
+  return m ? { flag: String(m.flag), rooms: new Set(Object.keys(m.rooms || {}).map(Number)), names: m.rooms || {} } : null;
 }
 
 /** Which area is which room number of the loaded floor: { of: { area: [numbers] }, changed: [areas] }.
@@ -167,9 +160,9 @@ function matched(entry, floor) {
   const opt = entry?.options?.vacuum || {}, was = Object.fromEntries((opt.last_seen_segments || []).map((x) => [x.id, x.name]));
   const of = {}, changed = [];
   for (const [area, segs] of Object.entries(opt.area_mapping || {})) {
-    const here = (segs || []).map((x) => String(x).split("_")).filter(([flag, n]) => flag === floor.flag && (!floor.rooms || floor.rooms.has(Number(n)))).map((x) => Number(x[1]));
+    const here = (segs || []).map((x) => String(x).split("_")).filter(([flag, n]) => flag === floor.flag && floor.rooms.has(Number(n))).map((x) => Number(x[1]));
     if (!here.length) continue;
-    if (here.some((n) => { const a = was[`${floor.flag}_${n}`], b = floor.names?.[n]; return a && b && a !== b; })) changed.push(area);
+    if (here.some((n) => { const a = was[`${floor.flag}_${n}`], b = floor.names[n]; return a && b && a !== b; })) changed.push(area);
     else of[area] = here;
   }
   return { of, changed };
@@ -178,17 +171,16 @@ function matched(entry, floor) {
 /** The rooms that can be cleaned: areas matched to rooms of the loaded floor. The robot silently
  *  ignores rooms of another floor, so without a certain floor there are none. */
 export function roomsFrom(hass, entry, maps, mapName) {
-  const floor = floorOf(entry, maps, mapName);
+  const floor = floorOf(maps, mapName);
   return !floor ? [] : Object.keys(matched(entry, floor).of)
     .map((id) => ({ id, name: hass.areas?.[id]?.name || id }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Every room number on the loaded floor, each with the area it is matched to (if any). Empty when
- *  the robot's own list is missing: a stale list could put a name on the wrong shape. */
+/** Every room number on the loaded floor, each with the area it is matched to (if any). */
 export function segmentsFrom(entry, maps, mapName) {
-  const floor = floorOf(entry, maps, mapName), area = {};
-  if (!floor?.rooms) return [];
+  const floor = floorOf(maps, mapName), area = {};
+  if (!floor) return [];
   for (const [id, numbers] of Object.entries(matched(entry, floor).of)) for (const n of numbers) area[n] = id;
   return [...floor.rooms].map((n) => ({ n, area: area[n] }));
 }
@@ -822,7 +814,7 @@ export class Saros20Card extends Base {
       this._entry = entries[entity] || {};
       this._names = Object.fromEntries(Object.entries(entries).map(([id, e]) => [id, e?.original_name])); // the map's name, also when its entity was renamed
       this._maps = maps?.length ? maps : null;
-      this._roomsError = false;
+      this._roomsError = !this._maps;
     } catch (e) { this._roomsError = true; }
     this._draw();
   }
@@ -1128,10 +1120,10 @@ export class Saros20Card extends Base {
       // rooms that have no shape to tap get a button
       const chips = plan === undefined ? [] : rooms.filter((r) => !plan?.rooms.some((x) => x.area === r.id));
       if (roomTab && chips.length) left += `<div class="rooms scroll" data-keep="rooms">${chips.map((r) => this._btn("pick", esc(r.name), { cls: "rm", arg: r.id, attrs: `aria-pressed="${picked.includes(r.id)}"` })).join("")}</div>`;
-      const floor = roomTab && floorOf(this._entry, this._maps, this._s("selectedMap")?.state), changed = floor ? matched(this._entry, floor).changed.length : 0;
+      const floor = roomTab && floorOf(this._maps, this._s("selectedMap")?.state), changed = floor ? matched(this._entry, floor).changed.length : 0;
       if (changed) left += `<div class="note">${changed} ${changed === 1 ? "room" : "rooms"} changed in the Roborock app since you matched them, and may be another room now. Open the vacuum, then its settings, and do <b>Map vacuum segments to areas</b> again. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;
       else if (roomTab && !rooms.length && this._roomsError) left += `<div class="note">Could not read your rooms from Home Assistant. ${this._btn("reload", "Try again")}</div>`;
-      else if (roomTab && !rooms.length && this._entry && !floorOf(this._entry, this._maps, this._s("selectedMap")?.state) && Object.keys(this._entry.options?.vacuum?.area_mapping || {}).length) left += '<div class="note">Cannot tell which floor the robot has loaded, so no rooms are offered. A full clean still works.</div>';
+      else if (roomTab && !rooms.length && this._entry && !floorOf(this._maps, this._s("selectedMap")?.state) && Object.keys(this._entry.options?.vacuum?.area_mapping || {}).length) left += '<div class="note">Cannot tell which floor the robot has loaded, so no rooms are offered. A full clean still works.</div>';
       else if (roomTab && !rooms.length && this._entry) left += `<div class="note">To clean single rooms, tell Home Assistant which robot room is which area: open the vacuum, then its settings, and choose <b>Map vacuum segments to areas</b>. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;
     }
     const mode = this._s("mode"), vac = this._s("vacuum"), water = this._s("water"); // these read unknown now and then: keep their rows
@@ -1266,6 +1258,22 @@ export class Saros20Card extends Base {
     this._draw();
   }
 
+  /** Room numbers can change in the app at any time: ask the robot once more, then send. */
+  async _cleanRooms(areas) {
+    if (this._checking || !this._reaches(this._ids.vacuum)) return;
+    const entity = this._config.entity;
+    this._checking = true;
+    await this._loadRooms();
+    this._checking = false;
+    if (entity !== this._config.entity) return;
+    const ok = this._rooms().map((r) => r.id);
+    if (this._roomsError) this._say("Not sent: could not check your rooms with the robot. Try again");
+    else if (!areas.every((id) => ok.includes(id))) this._say("Not sent: your rooms changed. Look at the map and pick again");
+    else if (this._state().main === "start") return this._call("vacuum", "clean_area", entity, { cleaning_area_id: areas }, `Sent: ${areas.length} ${areas.length === 1 ? "room" : "rooms"}`, "start");
+    else this._say("Not sent: the robot is already busy");
+    this._draw();
+  }
+
   _click(ev) {
     const b = ev.target.closest?.("[data-act]");
     if (!b || b.getAttribute("aria-disabled") === "true") return;
@@ -1313,7 +1321,7 @@ export class Saros20Card extends Base {
         if (arg === "resume") { vac("start", {}, "", arg); return; }
         if (u.tab === "Full") { vac("start", {}, whole, "start"); return; }
         const ok = this._rooms().map((r) => r.id), areas = u.sel.filter((id) => ok.includes(id));
-        if (u.tab === "Room" && areas.length) { vac("clean_area", { cleaning_area_id: areas }, `Sent: ${areas.length} ${areas.length === 1 ? "room" : "rooms"}`, "start"); return; }
+        if (u.tab === "Room" && areas.length) { this._cleanRooms(areas); return; }
         break;
       }
     }
