@@ -44,7 +44,7 @@ export async function launch({ files = {}, args = [] } = {}) {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
   };
-  const size = (width, height, touch = true) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: touch })
+  const size = (width, height, touch = true, scale = 1) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: touch })
     .then(() => send("Emulation.setTouchEmulationEnabled", { enabled: touch }));
   const open = async (home, history, config = {}) => {
     await new Promise((ok) => { handlers["Page.loadEventFired"] = ok; send("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/` }); });

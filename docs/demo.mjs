@@ -45,6 +45,7 @@ export function home({ working = false } = {}) {
   for (const [n, dev] of [["main_brush"], ["side_brush"], ["air_filter"], ["sensor"], ["dock_strainer", "dock"]]) add(`button.reset_${n}`, `reset_${n}_consumable`, "unknown", {}, dev);
   add("select.mode", "cleaning_mode", "vac_and_mop", { options: ["vacuum", "vac_and_mop", "mop"] });
   add("select.water", "mop_intensity", "medium", { options: ["off", "slight", "low", "gentle", "medium", "moderate", "high", "extreme"] });
+  add("select.route", "mop_mode", "standard", { options: ["standard", "deep_plus", "fast", "smart_mode", "custom"] });
   add("select.map", "selected_map", "Map 0");
   add("image.map", undefined, iso(NOW), { friendly_name: "Saros 20 Map 0", entity_picture: "/map.svg?a=1" });
   for (const n of ["After dinner", "Bedrooms", "Mop the kitchen", "Whole house"]) add(routine(n), undefined, "unknown", { friendly_name: `Saros 20 ${n}` });

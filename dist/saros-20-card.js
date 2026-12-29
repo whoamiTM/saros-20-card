@@ -3,7 +3,7 @@
  * Unofficial. Not affiliated with or endorsed by Roborock. MIT License.
  * This file is the source: there is no build step.
  */
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const TAG = "saros-20-card";
 const DOMAIN = "roborock";
 // where the blueprint saves one map picture per clean, as <end of the clean, unix time>.png
