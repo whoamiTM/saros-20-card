@@ -732,7 +732,7 @@ export class Saros20Card extends Base {
     this._root = this.shadowRoot.getElementById("ui");
     this._root.addEventListener("click", (ev) => this._click(ev));
     // A redraw between finger-down and finger-up would swallow the tap: hold it back.
-    this._root.addEventListener("pointerdown", () => { this._down = true; });
+    this._root.addEventListener("pointerdown", (ev) => { if (ev.button === 0) this._down = true; });
     this._up = () => { if (this._down) setTimeout(() => { this._down = false; this._draw(); }, 0); };
   }
 

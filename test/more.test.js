@@ -316,3 +316,9 @@ test("a dock warning does not hide what the robot is doing", async () => {
   assert.equal(await look({}), "Dirty water tank needs attention", "nothing going on: only the warning");
   await b.size(390, 844); await look({ vacuum: "cleaning", job: "on" }); assert.equal(await b.run('document.documentElement.scrollWidth <= innerWidth && (() => { const i = card.shadowRoot.querySelector(".info"); return i.scrollHeight <= i.clientHeight + 1; })()'), true, "it fits on a phone"); await b.size(1280, 850);
 });
+
+test("a right-click does not hold back the drawing", async () => {
+  await b.open(makeHome(), {});
+  await b.run('card.shadowRoot.getElementById("ui").dispatchEvent(new PointerEvent("pointerdown", { button: 2, bubbles: true, composed: true })); set("vacuum.robbi", "cleaning"); set("sensor.robbi_zustand", "segment_cleaning"); 0');
+  assert.match(await b.text(), /81%\s*Cleaning/);
+});
