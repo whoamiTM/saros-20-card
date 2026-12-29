@@ -93,7 +93,8 @@ During a clean the card shows the robot's own map, with the robot and its path.
 
 - **Totals** over the robot's life: area, time and number of cleans.
 - **Cleaning:** the cleans of the last 10 days. Green finished, orange was interrupted, and grey means Home
-  Assistant did not record enough to tell. **Cruise** lists the robot's patrols. Tap one to open it.
+  Assistant did not record enough to tell. **Cruise** lists the robot's patrols; like the app,
+  it gives each a green tick however it ended. Tap one to open it.
 
 ### One clean
 
@@ -167,6 +168,10 @@ settings, choose **Map vacuum segments to areas** and save. The card shows the r
 **A room is a button instead of a shape?** The card tells rooms apart by the colour Home Assistant gives each
 room number, and some numbers share a colour (2 and 12, 8 and 13, 10 and 15, and any two that are 16 apart).
 When two such rooms are on one map the card does not guess: both get a button under the map.
+
+**The wrong name on a shape?** Give every room a name in the Roborock app, then open the map again. The robot
+does not tell Home Assistant about rooms without a name, so the card can take one for a named room of the same
+colour. A tap always cleans the room whose name you see.
 
 **Where is the robot?** While it works, the map screen shows the robot's own picture with its path. The button
 at the top switches between that and your rooms.

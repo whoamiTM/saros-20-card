@@ -3,7 +3,7 @@
  * Unofficial. Not affiliated with or endorsed by Roborock. MIT License.
  * This file is the source: there is no build step.
  */
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const TAG = "saros-20-card";
 const DOMAIN = "roborock";
 // where the blueprint saves one map picture per clean, as <end of the clean, unix time>.png
@@ -246,9 +246,10 @@ export function traceRooms(px, width, height, segments, turn = 0) {
     if (!own || own.count < ROOM_MIN) return;
     // The robot lists only rooms that were given a name. A colour nobody owns proves that rooms
     // are missing from the list, so none of its names is certain; a second piece in one colour
-    // is another room with it.
+    // is another room with it. Not provable from the picture (README, "The wrong name on a
+    // shape?"): an unnamed room in the colour of a listed one right next to it, or the only one drawn.
     if (!owners[k].length) unlisted = true;
-    const several = own.second >= Math.max(ROOM_MIN, own.count / 10);
+    const several = own.second >= ROOM_MIN; // however small beside the other: the small one can be the listed room
     for (let i = 0; i < size; i++) if (own.mask[i]) cell[i] = k + 1; // taken: the next room cannot claim it
     const [x, y] = middle(own.mask, w, h);
     const one = owners[k].length === 1 && !several ? owners[k][0] : {};
@@ -503,9 +504,10 @@ const BADGE = {
   done: ["#34c759", "M5 12.5l4.5 4.5L19 7.5", "Finished"],
   cut: ["#f5a524", "M12 6v8M12 18.5v.1", "Interrupted"],
   none: ["rgba(255,255,255,.16)", "M12 12h.01", "Result unknown"],
+  cruise: ["#34c759", "M5 12.5l4.5 4.5L19 7.5", "Cruise"], // the app's green tick for every patrol, however it ended
 };
 const badge = (run) => {
-  const [bg, d, label] = BADGE[run.cruise || run.ok === true ? "done" : run.ok === false ? "cut" : "none"];
+  const [bg, d, label] = BADGE[run.cruise ? "cruise" : run.ok === true ? "done" : run.ok === false ? "cut" : "none"];
   return `<span class="badge" role="img" aria-label="${label}" style="background:${bg}">${svg(26, `<path d="${d}" stroke="#fff" stroke-width="3"/>`)}</span>`;
 };
 
@@ -657,7 +659,7 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .narrow .tab { position: relative; height: 40px; font-size: 13.5px; border: none; color: rgba(255,255,255,.88); } .narrow .tab[aria-selected=true]::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 8px; height: 2px; margin-left: -4px; border-radius: 1px; background: #0091ff; }
 .narrow .ctr { height: 81px; border-radius: 22px; background: #2c2c2e; box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); } .narrow .side { height: 76px; font-size: 11.5px; gap: 7px; color: rgba(255,255,255,.88); } .narrow .side svg { width: 24px; height: 24px; }
 .narrow .go { width: 75px; height: 75px; margin-top: -20px; border: 8px solid #4a639c; background: #30333b; color: #5d95e8; box-shadow: 0 4px 14px rgba(0,0,0,.45); } .narrow .go svg { width: 30px; height: 30px; } .narrow .go[aria-disabled=true] { color: rgba(93,149,232,.45); }
-.narrow .msg { position: absolute; top: 66px; left: 24px; right: 24px; min-height: 0; padding: 9px 14px; border-radius: 16px; background: #1c1c1e; font-size: 12px; } .narrow .msg:empty { display: none; }
+.narrow .msg { position: absolute; top: 66px; left: 24px; right: 24px; min-height: 0; padding: 9px 14px; border-radius: 16px; background: #1c1c1e; font-size: 12px; } .narrow .msg:empty { display: none; } .narrow .panel .msg { position: sticky; z-index: 1; top: 0; left: auto; right: auto; }
 .narrow .panel { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; top: 60px; border-radius: 22px 22px 0 0; background: linear-gradient(#1a1f2b, #1d1d1f 60%); padding: 20px 16px; gap: 24px; } .narrow .px { display: grid; place-items: center; align-self: flex-end; width: 28px; height: 28px; border-radius: 50%; background: #33363f; margin-bottom: -14px; }
 .narrow .modes button { font-size: 13.5px; } .narrow .gl { font-size: 13.5px; color: rgba(255,255,255,.88); margin-bottom: 9px; } .narrow .gl em { font-size: 11.5px; } .narrow .seg, .narrow .track { border-radius: 19px; padding: 2px; } .narrow .seg button { min-height: 34px; border-radius: 17px; } .narrow .track button { height: 34px; } .narrow .track i { width: 28px; height: 28px; margin-right: 3px; }
 .narrow .hh { position: relative; justify-content: center; min-height: 58px; padding: 0; } .narrow .hh .icon { position: absolute; left: 10px; } .narrow .hh h1 { font-size: 15px; font-weight: 400; }
@@ -940,7 +942,7 @@ export class Saros20Card extends Base {
     app.classList.toggle("narrow", narrow);
     // phone sizes are the app's own, for a screen 360 wide; the wide layout is 1240 wide
     app.style.zoom = (narrow ? Math.min(1.5, w / 360) : Math.min(1, w / 1240)).toFixed(4);
-    if (this._narrow !== narrow) { this._narrow = narrow; if (this._ui.open !== null) this._draw(); }
+    if (this._narrow !== narrow) { this._narrow = narrow; if (this._ui.open !== null || this._ui.panel) this._draw(); }
   }
 
   _draw() {
@@ -1108,13 +1110,14 @@ export class Saros20Card extends Base {
     const fans = vac?.attributes.fan_speed_list || [];
     const fanName = (o) => { try { return this._hass.formatEntityAttributeValue(vac, "fan_speed", o) || o; } catch (e) { return o; } };
     let panel = "";
+    const answer = `<div class="msg" role="status">${esc(u.msg)}</div>`; // on a phone a bubble over the map, or on top of the open settings
     if (u.panel) {
       if (mode) panel += this._choices("Mode", mode, mode.attributes.options || [], "mode", mode.state, (o) => this._text(mode, o));
       if (fans.length) panel += this._choices("Suction Power", vac, fans, "fan", vac.attributes.fan_speed, fanName);
       if (water?.attributes.options?.length) panel += this._choices("Water Flow", water, water.attributes.options, "water", water.state, (o) => this._text(water, o));
       const route = this._s("route");
       if (route?.attributes.options?.length) panel += this._choices("Route", route, route.attributes.options, "route", route.state, (o) => this._text(route, o));
-      panel = panel && `<div class="panel scroll" data-keep="panel">${this._btn("panel", svg(18, '<path d="M6 6l12 12M18 6L6 18"/>'), { cls: "px", arg: "close", label: "Close settings" })}${panel}</div>`;
+      panel = panel && `<div class="panel scroll" data-keep="panel">${this._btn("panel", svg(18, '<path d="M6 6l12 12M18 6L6 18"/>'), { cls: "px", arg: "close", label: "Close settings" })}${this._narrow ? answer : ""}${panel}</div>`;
     }
     const start = st.main === "start";
     const ready = st.main !== "none" && !st.waiting && (!start || u.tab === "Full" || (roomTab && n > 0));
@@ -1126,7 +1129,7 @@ export class Saros20Card extends Base {
       + `<div class="ctr">${this._btn("panel", ICON.mode + esc(mode ? this._text(mode) : "Settings"), { cls: "side", attrs: `aria-expanded="${u.panel}"` })}`
       + this._btn("go", st.main === "pause" ? ICON.pause : ICON.play, { cls: "go", arg: st.main, label, off: !ready })
       + this._btn("dock", `${ICON.dock}Dock`, { cls: "side", off: st.kind === "offline" })
-      + `</div><div class="msg" role="status">${esc(u.msg)}</div></div></div></div></div></div>`; // on a phone .msg is a bubble over the map
+      + `</div>${panel && this._narrow ? "" : answer}</div></div></div></div></div>`;
   }
 
   _planView(plan, rooms, picked, tap) {
@@ -1187,7 +1190,7 @@ export class Saros20Card extends Base {
       big(0, r.cruise ? "Start cruise" : r.routine ? `Start ${r.routine}` : "Start cleaning");
       r.steps.forEach((s) => big(s.s, `Clean ${s.v}`));
       r.events.forEach((e) => EVENT_TEXT[e.v] && small(e.s, EVENT_TEXT[e.v]));
-      big(r.end - r.begin, r.cruise ? "Cruise finished" : r.ok ? "Finished cleaning" : "Ended");
+      big(r.end - r.begin, r.cruise ? "Cruise ended" : r.ok ? "Finished cleaning" : "Ended");
       items.sort((a, b) => a[0] - b[0]);
     }
     const tags = [`<span>${esc(r.cruise ? "Cruise" : r.routine ? `Routine · ${r.routine}` : "Clean")}</span>`];
@@ -1211,13 +1214,16 @@ export class Saros20Card extends Base {
     if (msg) this._quiet = setTimeout(() => { this._ui.msg = ""; this._draw(); }, 10000);
   }
   _fire(type, detail) { this.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail })); }
+  /** Home Assistant skips a target it cannot reach without an error: say so, and send nothing. */
+  _reaches(entity) {
+    if ((this._hass.states[entity]?.state ?? "unavailable") !== "unavailable") return true;
+    this._say("Not sent: Home Assistant cannot reach it");
+    this._draw();
+    return false;
+  }
   async _call(domain, service, entity, data = {}, sent = "", act = "") {
     this._ui.msg = "";
-    // Home Assistant skips a target it cannot reach without an error: do not call that "sent"
-    if ((this._hass.states[entity]?.state ?? "unavailable") === "unavailable") {
-      this._say("Not sent: Home Assistant cannot reach it");
-      return this._draw();
-    }
+    if (!this._reaches(entity)) return;
     if (act) {
       this._sent = { act, until: Date.now() + 60000 };
       setTimeout(() => this._draw(), 60100);
@@ -1261,6 +1267,7 @@ export class Saros20Card extends Base {
       case "water": this._call("select", "select_option", i.water, { option: arg }); return;
       case "fan": vac("set_fan_speed", { fan_speed: arg }); return;
       case "reset": {
+        if (!this._reaches(arg)) return;
         const p = i.parts.find((x) => x.reset === arg);
         // Home Assistant's own confirmation dialog; the press happens only after OK
         this._fire("hass-action", { action: "tap", config: { tap_action: {

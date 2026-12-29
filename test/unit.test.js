@@ -73,6 +73,11 @@ test("a room the robot's list leaves out: no shape gets a name it may not have",
   const speck = traceRooms(...picture(80, 40, [[C.r2, 5, 5, 20, 35], [C.r3, 21, 5, 34, 35], [C.r2, 40, 5, 43, 8], [C.r1, 50, 5, 54, 9]]), segs);
   assert.deepEqual(speck.rooms.map((r) => r.area).sort(), ["bath", "hall"], "specks do not count");
 });
+test("a small listed room does not lend its name to a large unlisted one in the same colour", () => {
+  const segs = [{ n: 2, area: "bath" }, { n: 3, area: "hall" }]; // room 12 has no name, so the robot does not list it
+  const t = traceRooms(...picture(260, 170, [[C.r2, 5, 5, 35, 35], [C.r3, 36, 5, 74, 35], [C.r2, 75, 5, 205, 145]]), segs);
+  assert.deepEqual(t.rooms.map((r) => r.area).filter(Boolean), ["hall"]);
+});
 test("nothing to trace is null", () => {
   assert.equal(traceRooms(...picture(20, 20, []), [{ n: 1, area: "a" }]), null);
   assert.equal(traceRooms(...picture(20, 20, [[C.r1, 2, 2, 18, 18]]), []), null);

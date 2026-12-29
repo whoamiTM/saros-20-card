@@ -194,3 +194,27 @@ test("a floor change takes the old map away at once and asks for the rooms again
   await all(); assert.equal(await b.run('set("select.robbi_karte", "Upstairs"); card.shadowRoot.querySelectorAll(".plan, .mapbox img").length'), 0);
   assert.ok((await all()).some((c) => c[2]?.service === "get_maps"));
 });
+
+test("the answer to a setting is readable while the settings are open", async () => {
+  for (const [w, h] of [[390, 844], [1280, 850]]) {
+    await b.size(w, h); await b.open(makeHome(), {}); await b.tap("map"); await b.tap("panel");
+    await b.run('window.refuse = "device busy"'); await b.tap("modemop");
+    assert.deepEqual(await b.run(`[...card.shadowRoot.querySelectorAll("[role=status]")].filter((e) => /refused: device busy/.test(e.textContent)).map((e) => { const r = e.getBoundingClientRect(); return e.contains(card.shadowRoot.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })`), [true], `${w} wide`);
+  }
+  await b.size(1280, 850);
+});
+
+test("a patrol that ended in an error is not called finished", async () => {
+  const h = makeHistory(), t = T0 + 2 * 86400, iso = (s) => new Date(s * 1000).toISOString();
+  h["sensor.robbi_beginn"].push({ s: iso(t), lu: t + 301 }); h["sensor.robbi_ende"].push({ s: iso(t + 300), lu: t + 301 });
+  h["sensor.robbi_zustand"].push({ s: "patrol", lu: t + 1 }, { s: "error", lu: t + 290 });
+  await b.open(makeHome(), h); await b.tap("history"); await b.tap("cruise1");
+  assert.doesNotMatch(await b.run('card.shadowRoot.querySelector(".run .badge").getAttribute("aria-label")'), /finished/i);
+  await b.tap(`open${t + 300}`); assert.doesNotMatch(await b.text(), /finished/i);
+});
+
+test("a reset that cannot reach the robot says so and asks nothing", async () => {
+  const h = makeHome(); h.states["button.robbi_reset"].state = "unavailable";
+  await b.open(h, {}); await b.tap("resetbutton.robbi_reset");
+  assert.deepEqual(await b.run("fired.map((f) => f[0])"), []); assert.match(await b.text(), /Not sent: Home Assistant cannot reach it/);
+});
