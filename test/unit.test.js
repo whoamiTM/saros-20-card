@@ -186,3 +186,16 @@ test("the map's blue background (an option of the integration) is outside, like 
   const plain = traceRooms(...picture(120, 100, rooms), segs), blue = traceRooms(...picture(120, 100, [[[19, 87, 148], 0, 0, 120, 100], ...rooms]), segs);
   assert.deepEqual(blue, plain);
 });
+
+test("a room carpeted to its walls keeps its own shape and name", () => {
+  const carpet = [169, 247, 169], segs = [{ n: 2, area: "kitchen" }, { n: 3, area: "bedroom" }];
+  const checks = (x0, y0, x1, y1) => { const out = []; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if ((x + y) % 2) out.push([carpet, x, y, x + 1, y + 1]); return out; };
+  const rooms = [[C.grey, 4, 4, 91, 61], [C.r2, 5, 5, 40, 60], [C.r3, 41, 5, 90, 60]], bare = traceRooms(...picture(100, 66, rooms), segs);
+  assert.deepEqual(bare.rooms.map((r) => r.area).sort(), ["bedroom", "kitchen"]);
+  for (const [what, x0, y0] of [["wall to wall", 41, 5], ["one bare corner", 41, 13]]) {
+    const t = traceRooms(...picture(100, 66, [...rooms, ...checks(x0, y0, 90, 60)]), segs);
+    assert.deepEqual(t.rooms.map((r) => [r.area, r.points]), bare.rooms.map((r) => [r.area, r.points]), what);
+  }
+  const both = traceRooms(...picture(100, 66, [...rooms, ...checks(5, 5, 40, 60), ...checks(41, 5, 90, 60)]), segs);
+  assert.deepEqual(both.rooms.map((r) => [r.area, r.points]), bare.rooms.map((r) => [r.area, r.points]), "both carpeted");
+});

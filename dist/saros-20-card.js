@@ -195,8 +195,8 @@ const ROOM_COLORS = [
   [240, 178, 122], [133, 193, 233], [217, 136, 128], [52, 152, 219], [205, 97, 85], [243, 156, 18], [88, 214, 141], [245, 176, 65],
   [252, 212, 81], [72, 201, 176], [84, 153, 199], [133, 193, 233], [245, 176, 65], [82, 190, 128], [72, 201, 176], [165, 105, 189],
 ];
-// drawn over rooms: walls and furniture, path, carpet, robot, dock
-const COVER = [[93, 109, 126], [147, 194, 238], [169, 247, 169], [255, 255, 255], [102, 254, 218]];
+// drawn over rooms: carpet (every other cell of the floor under it), walls and furniture, path, robot, dock
+const COVER = [[169, 247, 169], [93, 109, 126], [147, 194, 238], [255, 255, 255], [102, 254, 218]];
 const OUTSIDE = [19, 87, 148]; // around the home when "Show background" is on; otherwise nothing or black
 const ROOM_MIN = 40; // cells: 0.1 m², anything smaller is a speck
 const BITE = 20; // cells: half the widest bite to fill
@@ -217,7 +217,7 @@ export function traceRooms(px, width, height, segments, turn = 0) {
     if (k < 0) { k = colors.push(c) - 1; owners.push([]); }
     owners[k].push(...segments.filter((s) => (s.n - 1) % 16 === i));
   });
-  // 1. every cell: k + 1 = room colour, 0 = outside, -1 = something drawn over a room
+  // 1. every cell: k + 1 = room colour, 0 = outside, -1 = something drawn over a room, -2 = carpet
   const kinds = [...colors, ...COVER], cache = new Map(), cell = new Int8Array(size);
   for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) {
     const i = ((y * CELL + 2) * width + x * CELL + 2) * 4;
@@ -227,12 +227,18 @@ export function traceRooms(px, width, height, segments, turn = 0) {
     if (v === undefined) {
       let best = 25, at = -1;
       kinds.forEach((c, k) => { const d = Math.abs(c[0] - px[i]) + Math.abs(c[1] - px[i + 1]) + Math.abs(c[2] - px[i + 2]); if (d < best) { best = d; at = k; } });
-      v = px[i] + px[i + 1] + px[i + 2] < 60 || Math.abs(OUTSIDE[0] - px[i]) + Math.abs(OUTSIDE[1] - px[i + 1]) + Math.abs(OUTSIDE[2] - px[i + 2]) < 25 ? 0 : at < 0 ? -1 : at < colors.length ? at + 1 : -1;
+      v = px[i] + px[i + 1] + px[i + 2] < 60 || Math.abs(OUTSIDE[0] - px[i]) + Math.abs(OUTSIDE[1] - px[i + 1]) + Math.abs(OUTSIDE[2] - px[i + 2]) < 25 ? 0 : at < 0 ? -1 : at < colors.length ? at + 1 : at === colors.length ? -2 : -1;
       cache.set(key, v);
     }
     cell[(y + PAD) * w + x + PAD] = v;
   }
   const near = (i) => { const x = i % w, o = []; if (x) o.push(i - 1); if (x < w - 1) o.push(i + 1); if (i >= w) o.push(i - w); if (i < size - w) o.push(i + w); return o; };
+  // carpet leaves every other cell of its room bare: a carpet cell belongs to the room most of its neighbours are
+  const drawn = cell.slice();
+  for (let i = 0; i < size; i++) if (drawn[i] === -2) {
+    const by = near(i).map((j) => drawn[j]).filter((v) => v > 0);
+    cell[i] = by.length ? by.reduce((a, v) => (by.filter((x) => x === v).length > by.filter((x) => x === a).length ? v : a)) : -1;
+  }
   // 2. a lone room-coloured cell is a blended edge of something else
   const raw = cell.slice();
   for (let i = 0; i < size; i++) if (raw[i] > 0 && !near(i).some((j) => raw[j] === raw[i])) cell[i] = -1;
