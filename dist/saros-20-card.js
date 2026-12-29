@@ -197,6 +197,7 @@ const ROOM_COLORS = [
 ];
 // drawn over rooms: walls and furniture, path, carpet, robot, dock
 const COVER = [[93, 109, 126], [147, 194, 238], [169, 247, 169], [255, 255, 255], [102, 254, 218]];
+const OUTSIDE = [19, 87, 148]; // around the home when "Show background" is on; otherwise nothing or black
 const ROOM_MIN = 40; // cells: 0.1 m², anything smaller is a speck
 const BITE = 20; // cells: half the widest bite to fill
 const PAD = BITE + 1;
@@ -226,7 +227,7 @@ export function traceRooms(px, width, height, segments, turn = 0) {
     if (v === undefined) {
       let best = 25, at = -1;
       kinds.forEach((c, k) => { const d = Math.abs(c[0] - px[i]) + Math.abs(c[1] - px[i + 1]) + Math.abs(c[2] - px[i + 2]); if (d < best) { best = d; at = k; } });
-      v = px[i] + px[i + 1] + px[i + 2] < 60 ? 0 : at < 0 ? -1 : at < colors.length ? at + 1 : -1;
+      v = px[i] + px[i + 1] + px[i + 2] < 60 || Math.abs(OUTSIDE[0] - px[i]) + Math.abs(OUTSIDE[1] - px[i + 1]) + Math.abs(OUTSIDE[2] - px[i + 2]) < 25 ? 0 : at < 0 ? -1 : at < colors.length ? at + 1 : -1;
       cache.set(key, v);
     }
     cell[(y + PAD) * w + x + PAD] = v;

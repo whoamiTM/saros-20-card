@@ -186,7 +186,8 @@ at the top switches between that and your rooms.
 **No reset buttons on the wear parts?** Home Assistant turns them off by default. Open the Roborock device,
 find the "Reset … consumable" buttons and enable them. The two for the dock need Home Assistant 2026.6.
 
-**A new routine is missing?** Reload the Roborock integration.
+**A routine is missing, or all of them?** Reload the Roborock integration. Home Assistant reads them only when it
+starts, and leaves them out if Roborock's servers did not answer then.
 
 **Mode, suction, water and route** change the robot's own settings, as they do in the app. App routines use the
 settings saved in the routine.

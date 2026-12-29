@@ -180,3 +180,9 @@ test("a room number that now means another room is neither offered nor drawn wit
   h.maps[0].rooms = { 16: "A", 17: "New name" };
   assert.deepEqual(roomsFrom(h, h.entry, h.maps, "Ground").map((r) => r.id), ["atelier"], "only the changed one");
 });
+
+test("the map's blue background (an option of the integration) is outside, like black", () => {
+  const rooms = [[C.r1, 30, 30, 55, 60], [C.r3, 56, 30, 80, 60]], segs = [{ n: 1, area: "a" }, { n: 3, area: "b" }];
+  const plain = traceRooms(...picture(120, 100, rooms), segs), blue = traceRooms(...picture(120, 100, [[[19, 87, 148], 0, 0, 120, 100], ...rooms]), segs);
+  assert.deepEqual(blue, plain);
+});
