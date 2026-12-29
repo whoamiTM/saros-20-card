@@ -1127,6 +1127,11 @@ export class Saros20Card extends Base {
   _fire(type, detail) { this.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail })); }
   async _call(domain, service, entity, data = {}, sent = "", act = "") {
     this._ui.msg = "";
+    // Home Assistant skips a target it cannot reach without an error: do not call that "sent"
+    if ((this._hass.states[entity]?.state ?? "unavailable") === "unavailable") {
+      this._ui.msg = "Not sent: Home Assistant cannot reach it";
+      return this._draw();
+    }
     if (act) {
       this._sent = { act, until: Date.now() + 60000 };
       setTimeout(() => this._draw(), 60100);

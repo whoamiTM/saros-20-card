@@ -126,6 +126,21 @@ test("the picture: the robot by default, or the user's own", async () => {
   await b.run('card.setConfig({ entity: "vacuum.robbi" })'); assert.match(await src(), /^data:image\/webp/, "clearing it brings the robot back");
 });
 
+test("a command to something Home Assistant cannot reach is never reported as sent", async () => {
+  // Home Assistant skips such a target WITHOUT an error
+  const gone = async (id, key, before) => {
+    await b.open(makeHome(), {}); await b.tap("map"); await before(); await b.run("calls.length = 0");
+    // it goes away between the drawing and the tap
+    await b.run(`(() => { const h = card.hass; card._draw = () => {}; card.hass = { ...h, states: { ...h.states, ${JSON.stringify(id)}: { ...h.states[${JSON.stringify(id)}], state: "unavailable" } } }; delete card._draw; })()`);
+    await b.run(`[...card.shadowRoot.querySelectorAll("[data-key]")].find((e) => e.dataset.key === ${JSON.stringify(key)}).click()`);
+    await b.run("new Promise((r) => setTimeout(r, 150))");
+    return [(await sent()).length, await b.run('card._ui.msg')];
+  };
+  assert.deepEqual(await gone("button.robbi_morgen", "routinebutton.robbi_morgen", () => b.tap("tabRoutine")), [0, "Not sent: Home Assistant cannot reach it"]);
+  assert.deepEqual(await gone("vacuum.robbi", "dock", async () => {}), [0, "Not sent: Home Assistant cannot reach it"]);
+  assert.deepEqual(await gone("select.robbi_modus", "modemop", () => b.tap("panel")), [0, "Not sent: Home Assistant cannot reach it"]);
+});
+
 test("a routine deleted in the app gets no tile", async () => {
   await b.open(makeHome(), {});
   assert.equal(await b.run('card.shadowRoot.querySelectorAll("[data-act=routine]").length'), 2);
