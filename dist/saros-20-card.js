@@ -3,7 +3,7 @@
  * Unofficial. Not affiliated with or endorsed by Roborock. MIT License.
  * This file is the source: there is no build step.
  */
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 const TAG = "saros-20-card";
 const DOMAIN = "roborock";
 // where the blueprint saves one map picture per clean, as <end of the clean, unix time>.png
@@ -394,6 +394,97 @@ function touching(a, b, w, h) {
   return false;
 }
 
+/* ---------------------------------------------------------------- names on the phone map */
+
+const PHONE_MAP = { w: 294, h: 340 }; // the room .narrow .mapbox gives the plan
+const SIZES = [10, 9, 8]; // type sizes, best first; smaller cannot be read
+const PAD_LB = 2, ICON_LB = 14; // around a label; an icon and its gap
+
+/** Ways to break a name into lines, one line first: at spaces, hyphens and slashes, never inside a word. */
+function breaks(name, measure) {
+  let lines = name.trim().replace(/\s+/g, " ").match(/[^\s/-]*[/-]?\s?/g).filter(Boolean);
+  const out = [];
+  for (;;) {
+    out.unshift(lines.map((l) => l.trim()));
+    if (lines.length < 2) return out;
+    let at = 0, least = Infinity;
+    for (let i = 0; i < lines.length - 1; i++) { const w = measure((lines[i] + lines[i + 1]).trim()).w; if (w < least) { least = w; at = i; } }
+    lines = [...lines.slice(0, at), lines[at] + lines[at + 1], ...lines.slice(at + 2)];
+  }
+}
+const within = (loop, x, y) => {
+  let on = false;
+  loop.forEach(([x1, y1], i) => { const [x2, y2] = loop.at(i - 1); if (y1 > y !== y2 > y && x < ((x2 - x1) * (y - y1)) / (y2 - y1) + x1) on = !on; });
+  return on;
+};
+/** Does the wall p-q pass through the box? */
+const cuts = (p, q, b) => {
+  let from = 0, to = 1;
+  for (const [i, lo, hi] of [[0, b.l, b.r], [1, b.t, b.b]]) {
+    const d = q[i] - p[i];
+    if (!d) { if (p[i] <= lo || p[i] >= hi) return false; continue; }
+    from = Math.max(from, Math.min((lo - p[i]) / d, (hi - p[i]) / d)); to = Math.min(to, Math.max((lo - p[i]) / d, (hi - p[i]) / d));
+  }
+  return from < to;
+};
+/** Where and how each room's name goes. rooms: [{ id, name, x, y, loop }] in the map's own px;
+ *  measure(line) = its { w, h } at 1 px type. Inside its room if it can: in smaller type, on more
+ *  lines, without its icon, off the middle. Else in the smallest type over the edge, at least half of it at
+ *  home. Never over another name or off the map: then no lines, and the room gets a button.
+ *  -> Map id: { x, y, size, lines, icon: "beside" | "above" | "", over } */
+export function placeNames(rooms, map, measure) {
+  const none = (m) => [...m.values()].filter((v) => !v.lines.length).length;
+  const names = place(rooms, map, measure, []), lost = [...names].filter(([, v]) => v.over || !v.lines.length).map(([id]) => id);
+  if (!none(names)) return names;
+  const again = place(rooms, map, measure, lost); // the names too long for their room choose first
+  return none(again) < none(names) ? again : names;
+}
+function place(rooms, map, measure, first) {
+  const out = new Map(), taken = [];
+  const jobs = [...rooms].reverse().map((r) => { // smallest first: it has the fewest places to go
+    const xs = r.loop.map((p) => p[0]), ys = r.loop.map((p) => p[1]), spots = [];
+    for (let x = r.x - 2 * Math.floor((r.x - Math.min(...xs)) / 2); x < Math.max(...xs); x += 2)
+      for (let y = r.y - 2 * Math.floor((r.y - Math.min(...ys)) / 2); y < Math.max(...ys); y += 2)
+        if (within(r.loop, x, y)) spots.push([x, y, Math.hypot(x - r.x, y - r.y)]);
+    if (!spots.length) spots.push([r.x, r.y, 0]);
+    return { r, spots: spots.sort((a, b) => a[2] - b[2]), texts: breaks(r.name, measure) };
+  });
+  const box = (lines, size, icon, [x, y]) => {
+    const all = lines.map(measure), w = Math.max(0, ...all.map((l) => l.w)) * size, h = all.reduce((n, l) => n + l.h, 0) * size;
+    const W = (icon === "beside" ? w + ICON_LB : icon ? Math.max(w, ICON_LB) : w) / 2 + PAD_LB, H = (icon === "above" ? h + ICON_LB : icon ? Math.max(h, ICON_LB) : h) / 2 + PAD_LB;
+    return { l: x - W, r: x + W, t: y - H, b: y + H };
+  };
+  const free = (b) => b.l >= 0 && b.t >= 0 && b.r <= map.w && b.b <= map.h && !taken.some((o) => b.l < o.r && o.l < b.r && b.t < o.b && o.t < b.b);
+  const put = (r, b, [x, y], size, lines, icon, over = false) => { taken.push(b); out.set(r.id, { x, y, size, lines, icon, over }); return true; };
+  const crosses = (r, b) => r.loop.some((p, i) => cuts(r.loop.at(i - 1), p, b));
+  const inside = ({ r, spots, texts }) => {
+    for (const size of SIZES) for (const [lines, icon] of [...texts.flatMap((t) => [[t, "beside"], [t, "above"]]), ...texts.map((t) => [t, ""])]) for (const at of spots) {
+      const b = box(lines, size, icon, at);
+      if (free(b) && !crosses(r, b)) return put(r, b, at, size, lines, icon);
+    }
+    return false;
+  };
+  const beyond = ({ r, spots, texts }) => {
+    let best = null;
+    for (const lines of texts) for (const at of spots) {
+      const b = box(lines, SIZES.at(-1), "", at);
+      if (!free(b)) continue;
+      let home = 0;
+      for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) if (within(r.loop, b.l + ((i + 0.5) / 9) * (b.r - b.l), b.t + ((j + 0.5) / 9) * (b.b - b.t))) home++;
+      const score = home / 81 - at[2] / 1000;
+      if (home > 40 && !(best?.score >= score)) best = { score, b, at, lines };
+    }
+    return best && put(r, best.b, best.at, SIZES.at(-1), best.lines, "", crosses(r, { l: best.b.l + 3, r: best.b.r - 3, t: best.b.t + 3, b: best.b.b - 3 }));
+  };
+  const iconOnly = ({ r, spots }) => {
+    for (const at of spots) { const b = box([], 0, "above", at); if (free(b)) return put(r, b, at, 0, [], "above"); }
+    return out.set(r.id, { lines: [], icon: "" });
+  };
+  for (const j of jobs) if (first.includes(j.r.id)) beyond(j);
+  for (const way of [inside, beyond, iconOnly]) for (const j of jobs) if (!out.has(j.r.id)) way(j);
+  return out;
+}
+
 /* ---------------------------------------------------------------- history */
 
 // history/history_during_period rows -> [{t: seconds, v: state}], oldest first
@@ -666,8 +757,10 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .narrow .parts { order: 7; margin: 9px 11px 0; border-radius: 22px; padding: 12px 16px; gap: 12px 14px; grid-template-columns: repeat(3, 1fr); } .narrow .pt { gap: 4px; } .narrow .pn { font-size: 10.5px; min-height: 26px; } .narrow .pv { font-size: 14px; font-weight: 500; } .narrow .rs { width: 26px; height: 26px; } .narrow .rs svg { width: 12px; height: 12px; } .narrow .bar { height: 3px; }
 .narrow .map { padding: 12px 11px 11px; gap: 0; } .narrow .mh { gap: 4px; } .narrow .icon { width: 30px; height: 40px; } .narrow .icon svg { width: 21px; height: 21px; } .narrow .mt { font-size: 22.5px; font-weight: 400; } .narrow .ms { font-size: 11.5px; } .narrow .hint { display: none; }
 .narrow .swap { margin-left: auto; width: 36px; height: 36px; min-height: 0; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(255,255,255,.1); } .narrow .swap svg { display: block; }
-.narrow .mb { flex-direction: column; gap: 14px; } .narrow .mapbox { flex: none; height: 340px; margin: 18px 22px 0; } .narrow .plan polygon:not(.on) { stroke: #6d747e; stroke-width: 2px; } .narrow .plan polygon.on { stroke-width: 4px; }
-.narrow .lb { display: flex; align-items: center; gap: 2px; max-width: 80px; padding: 6px 2px; font-size: 10px; font-weight: 400; background: none; color: var(--ink); } .narrow .lb[aria-pressed=true] { background: none; color: var(--ink); font-weight: 600; } .narrow .rn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.narrow .mb { flex-direction: column; gap: 14px; } .narrow .mapbox { flex: none; height: ${PHONE_MAP.h}px; margin: 18px 22px 0; } .narrow .plan polygon:not(.on) { stroke: #6d747e; stroke-width: 2px; } .narrow .plan polygon.on { stroke-width: 4px; }
+.narrow .lb { display: flex; align-items: center; gap: 2px; max-width: none; padding: ${PAD_LB}px; border-radius: 5px; font-weight: 400; white-space: nowrap; background: none; color: var(--ink); } .narrow .lb[aria-pressed=true] { background: none; color: var(--ink); font-weight: 600; }
+.narrow .lb.up { flex-direction: column; } .narrow .lb.only { pointer-events: none; } .narrow .lb.over, .narrow .lb.over[aria-pressed=true] { background: var(--floor); }
+.ruler { position: absolute; visibility: hidden; white-space: nowrap; font: 600 100px/1.15 Inter, var(--ha-font-family-body, system-ui), sans-serif; }
 .narrow .ri { display: grid; place-items: center; flex-shrink: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); color: #fff; } .narrow .ri svg { width: 8px; height: 8px; } .narrow .ri ha-icon { --mdc-icon-size: 8px; display: flex; }
 .narrow .rooms { max-height: none; gap: 7px; justify-content: center; } .narrow .rm { min-height: 36px; padding: 0 13px; font-size: 12px; } .narrow .note { font-size: 12.5px; padding: 12px 15px; border-radius: 18px; }
 .narrow .rts { margin: 20px 13px 0; gap: 13px 10px; } .narrow .rts .tile { height: 105px; border-radius: 16px; padding: 14px 13px; background: #1c1c1e; } .narrow .rts .nm { font-size: 13.5px; font-weight: 700; } .narrow .rts .top { height: 26px; } .narrow .rts .pl { width: 32px; height: 32px; }
@@ -733,6 +826,8 @@ export class Saros20Card extends Base {
     this._root.addEventListener("click", (ev) => this._click(ev));
     // A redraw between finger-down and finger-up would swallow the tap: hold it back.
     this._root.addEventListener("pointerdown", (ev) => { if (ev.button === 0) this._down = true; });
+    this._widths = new Map();
+    this._fonts = () => { this._widths.clear(); this._spots = null; if (this._narrow && this._ui.screen === "map") this._draw(); }; // names were measured in the font before
     this._up = () => { if (this._down) setTimeout(() => { this._down = false; this._draw(); }, 0); };
   }
 
@@ -797,12 +892,14 @@ export class Saros20Card extends Base {
     window.addEventListener("pointercancel", this._up);
     this._size = new ResizeObserver(() => this._fit());
     this._size.observe(this);
+    document.fonts?.addEventListener("loadingdone", this._fonts);
     this._draw();
   }
   disconnectedCallback() {
     window.removeEventListener("pointerup", this._up);
     window.removeEventListener("pointercancel", this._up);
     this._size?.disconnect();
+    document.fonts?.removeEventListener("loadingdone", this._fonts);
     this._down = false;
   }
 
@@ -976,7 +1073,8 @@ export class Saros20Card extends Base {
     app.classList.toggle("narrow", narrow);
     // phone sizes are the app's own, for a screen 360 wide; the wide layout is 1240 wide
     app.style.zoom = (narrow ? Math.min(1.5, w / 360) : Math.min(1, w / 1240)).toFixed(4);
-    if (this._narrow !== narrow) { this._narrow = narrow; if (this._ui.open !== null || this._ui.panel) this._draw(); }
+    if (this._narrow !== narrow) { this._narrow = narrow; if (this._ui.open !== null || this._ui.panel || this._ui.screen === "map") this._draw(); }
+    else if (narrow && this._ui.screen === "map" && this._unseen) this._draw(); // drawn while hidden: nothing could be measured
   }
 
   _draw() {
@@ -1140,11 +1238,12 @@ export class Saros20Card extends Base {
       const live = u.live ?? (st.main === "pause" || st.main === "resume" || st.open);
       const plan = live ? null : this._plan(url);
       const pic = plan === null ? this._picOf(`map ${this._s("selectedMap")?.state}`, url) : null;
-      const shown = plan ? this._planView(plan, rooms, picked, roomTab) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? (pic === null && plan === null ? '<div class="note">The robot\'s map could not be loaded.</div>' : "") : `<div class="note">${this._noMap()}</div>`;
+      const names = plan && this._narrow ? this._labelsFor(plan, rooms) : null;
+      const shown = plan ? this._planView(plan, rooms, picked, roomTab, names) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? (pic === null && plan === null ? '<div class="note">The robot\'s map could not be loaded.</div>' : "") : `<div class="note">${this._noMap()}</div>`;
       swap = url && (plan || live) ? this._btn("live", `<span>${live ? "Show rooms" : "Show robot map"}</span>${svg(18, '<path d="M3 6.5L9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>')}`, { cls: "swap", arg: live ? "" : "1", label: live ? "Show rooms" : "Show robot map" }) : "";
       left = `<div class="mapbox">${shown}</div>`;
-      // rooms that have no shape to tap get a button
-      const chips = plan === undefined ? [] : rooms.filter((r) => !plan?.rooms.some((x) => x.area === r.id));
+      // rooms that have no shape to tap, or no space for their name, get a button
+      const chips = plan === undefined ? [] : rooms.filter((r) => !plan?.rooms.some((x) => x.area === r.id) || names?.get(r.id)?.lines.length === 0);
       if (roomTab && chips.length) left += `<div class="rooms scroll" data-keep="rooms">${chips.map((r) => this._btn("pick", esc(r.name), { cls: "rm", arg: r.id, attrs: `aria-pressed="${picked.includes(r.id)}"` })).join("")}</div>`;
       const floor = roomTab && floorOf(this._maps, this._s("selectedMap")?.state), changed = floor ? matched(this._entry, floor).changed.length : 0;
       if (changed) left += `<div class="note">${changed} ${changed === 1 ? "room" : "rooms"} changed in the Roborock app since you matched them, and may be another room now. Open the vacuum, then its settings, and do <b>Map vacuum segments to areas</b> again. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;
@@ -1178,7 +1277,32 @@ export class Saros20Card extends Base {
       + `</div>${panel && this._narrow ? "" : answer}</div></div></div></div></div>`;
   }
 
-  _planView(plan, rooms, picked, tap) {
+  /** Width and height of a line of a label per px of type, as this device draws it. */
+  _measure(line) {
+    let m = this._widths.get(line);
+    if (m) return m;
+    const e = document.createElement("span");
+    e.className = "ruler"; e.textContent = line; this.shadowRoot.append(e);
+    m = { w: e.offsetWidth / 100, h: e.offsetHeight / 100 }; e.remove();
+    if (m.w) this._widths.set(line, m); else this._unseen = true;
+    return m;
+  }
+  /** placeNames for this plan, worked out once. */
+  _labelsFor(plan, rooms) {
+    const key = JSON.stringify(rooms.map((r) => [r.id, r.name])), old = this._spots;
+    if (old?.plan === plan && old.key === key) return old.names;
+    const k = Math.min(PHONE_MAP.w / plan.w, PHONE_MAP.h / plan.h), list = [];
+    for (const r of plan.rooms) {
+      const room = rooms.find((x) => x.id === r.area);
+      if (room && !list.some((x) => x.id === room.id)) list.push({ id: room.id, name: room.name, x: r.x * k, y: r.y * k, loop: r.points.split(" ").map((p) => p.split(",").map((v) => v * k)) });
+    }
+    this._unseen = false;
+    const names = placeNames(list, { w: plan.w * k, h: plan.h * k }, (l) => this._measure(l));
+    this._spots = this._unseen ? null : { plan, key, names };
+    return names;
+  }
+
+  _planView(plan, rooms, picked, tap, names) {
     const named = new Set();
     let shapes = "", labels = "";
     // largest first: a room drawn inside another one stays on top
@@ -1190,7 +1314,17 @@ export class Saros20Card extends Base {
       named.add(room.id);
       const ink = dim ? "rgba(255,255,255,.7)" : `rgb(${r.rgb.split(",").map((c) => Math.round(c * 0.3)).join()})`;
       const icon = this._hass.areas?.[room.id]?.icon || ROOM_ICON.find(([re]) => re.test(room.name))?.[1];
-      const name = `<span class="ri">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : HOUSE}</span><span class="rn">${esc(room.name)}</span>`;
+      const spot = names?.get(room.id);
+      if (spot && !spot.icon && !spot.lines.length) continue;
+      const pic = `<span class="ri">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : HOUSE}</span>`;
+      if (spot) { // a phone
+        const k = Math.min(PHONE_MAP.w / plan.w, PHONE_MAP.h / plan.h), cls = `lb${spot.icon === "above" ? " up" : ""}${spot.over ? " over" : ""}`;
+        const css = `style="--ink:${ink};--floor:${dim ? "#1c1c1e" : `rgb(${r.rgb})`};left:${((spot.x / k / plan.w) * 100).toFixed(2)}%;top:${((spot.y / k / plan.h) * 100).toFixed(2)}%;font-size:${spot.size}px"`;
+        const text = (spot.icon ? pic : "") + (spot.lines.length ? `<span class="rn">${spot.lines.map(esc).join(" <br>")}</span>` : "");
+        labels += tap && spot.lines.length ? this._btn("pick", text, { cls, arg: room.id, label: room.name, attrs: `aria-pressed="${on}" ${css}` }) : `<span class="${cls}${spot.lines.length ? "" : " only"}" ${css}>${text}</span>`;
+        continue;
+      }
+      const name = `${pic}<span class="rn">${esc(room.name)}</span>`;
       const at = `style="--ink:${ink};left:${((r.x / plan.w) * 100).toFixed(2)}%;top:${((r.y / plan.h) * 100).toFixed(2)}%"`;
       labels += tap ? this._btn("pick", name, { cls: "lb", arg: room.id, attrs: `aria-pressed="${on}" ${at}` }) : `<span class="lb" ${at}>${name}</span>`;
     }

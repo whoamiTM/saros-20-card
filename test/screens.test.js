@@ -3,8 +3,43 @@ import assert from "node:assert/strict";
 import { launch } from "./browser.js";
 import { makeHome, makeHistory, T0 } from "./home.js";
 
+// Small rooms side by side with long names, in the colours Home Assistant gives these room numbers
+const SMALL = [
+  [5, "kitchen", "Kitchen", "#cd6155", 40, 40, 480, 320], [1, "master", "Master Bedroom", "#f0b27a", 488, 40, 920, 240],
+  [10, "guest", "Guest Bathroom", "#48c9b0", 488, 248, 620, 380], [4, "laundry", "Laundry Room", "#3498db", 628, 248, 760, 380],
+  [8, "closet", "Walk-in Closet", "#f5b041", 768, 248, 920, 380], [3, "schlafen", "Schlafzimmer", "#d98880", 40, 328, 200, 480],
+  [7, "kids", "Kids Bedroom", "#58d68d", 208, 328, 360, 480], [16, "hall", "Upstairs Hallway", "#a569bd", 368, 328, 480, 640],
+];
+const drawn = (rooms) => `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="680" shape-rendering="crispEdges"><rect width="960" height="680"/>${rooms.map(([, , , c, x, y, r, d]) => `<path d="M${x} ${y}H${r}V${d}H${x}z" fill="${c}"/>`).join("")}</svg>`;
+const smallHome = (rename = {}) => {
+  const h = makeHome(), v = h.entry.options.vacuum;
+  h.states["image.robbi_eg"].attributes.entity_picture = "/small.svg";
+  h.areas = Object.fromEntries(SMALL.map(([, id, name]) => [id, { name: rename[id] || name }]));
+  h.maps[0].rooms = Object.fromEntries(SMALL.map(([n, , name]) => [n, name]));
+  v.area_mapping = Object.fromEntries(SMALL.map(([n, id]) => [id, [`0_${n}`]]));
+  v.last_seen_segments = SMALL.map(([n, , name]) => ({ id: `0_${n}`, name, group: "Ground" }));
+  return h;
+};
+// what is wrong with the labels on the map, measured on the drawn page
+const badLabels = () => b.run(`(() => {
+  const root = card.shadowRoot, map = root.querySelector(".mapbox").getBoundingClientRect(), bad = [], boxes = [];
+  for (const l of root.querySelectorAll(".lb")) {
+    const name = l.textContent.trim(), r = l.getBoundingClientRect();
+    for (const e of [l, ...l.querySelectorAll("*")]) if (getComputedStyle(e).overflow !== "visible" && e.scrollWidth > e.clientWidth) bad.push(name + ": cut off");
+    const walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    for (let t; (t = walk.nextNode());) for (const w of t.data.matchAll(/\\S+/g)) {
+      const g = document.createRange(); g.setStart(t, w.index); g.setEnd(t, w.index + w[0].length); const q = g.getClientRects();
+      if (new Set([...q].map((x) => Math.round(x.top))).size > 1 && !/[-/]/.test(w[0])) bad.push(name + ": split inside a word");
+      for (const x of q) if (x.left < r.left - 0.5 || x.right > r.right + 0.5 || x.top < r.top - 0.5 || x.bottom > r.bottom + 0.5) bad.push(name + ": runs out of its label");
+    }
+    if (r.left < map.left - 0.5 || r.right > map.right + 0.5 || r.top < map.top - 0.5 || r.bottom > map.bottom + 0.5) bad.push(name + ": leaves the map");
+    for (const [n, o] of boxes) if (r.left < o.right - 0.1 && o.left < r.right - 0.1 && r.top < o.bottom - 0.1 && o.top < r.bottom - 0.1) bad.push(name + ": over " + n);
+    boxes.push([name, r]);
+  }
+  return [...new Set(bad)]; })()`);
+
 let b;
-before(async () => { b = await launch(); });
+before(async () => { b = await launch({ files: { "/small.svg": drawn(SMALL) } }); });
 after(async () => { await b.close(); });
 const sent = async () => (await b.run("calls.splice(0)")).filter((c) => c[0] !== "ws");
 
@@ -148,4 +183,30 @@ test("a command to something Home Assistant cannot reach is never reported as se
 test("a routine deleted in the app gets no tile", async () => {
   await b.open(makeHome(), {});
   assert.equal(await b.run('card.shadowRoot.querySelectorAll("[data-act=routine]").length'), 2);
+});
+
+test("on a phone every room name can be read in full", async () => {
+  for (const [w, h] of [[390, 844], [360, 780]]) {
+    await b.size(w, h); await b.open(smallHome(), {}); await b.tap("map"); await b.run("new Promise((r) => setTimeout(r, 200))");
+    const names = () => b.run('[...card.shadowRoot.querySelectorAll(".lb")].map((l) => l.textContent.trim().replace(/\\s+/g, " ")).sort()');
+    assert.deepEqual(await names(), SMALL.map((r) => r[2]).sort());
+    assert.deepEqual(await badLabels(), [], `${w} px`);
+    const picked = () => b.run('[...card.shadowRoot.querySelectorAll(".lb[aria-pressed=true]")].map((l) => l.dataset.arg)');
+    for (const [, id] of SMALL) {
+      await b.tap(`pick${id}`); assert.deepEqual(await picked(), [id], `${w} px: tapping ${id}`);
+      assert.deepEqual(await badLabels(), [], `${w} px, ${id} picked`); await b.tap(`pick${id}`);
+    }
+    await b.tap("tabFull"); assert.deepEqual(await names(), SMALL.map((r) => r[2]).sort()); assert.deepEqual(await badLabels(), [], `${w} px, Full`);
+  }
+  await b.size(1280, 850);
+});
+
+test("on a phone a name no map space can hold gets a button under the map", async () => {
+  await b.size(360, 780); await b.open(smallHome({ schlafen: "Donaudampfschifffahrtsgesellschaft" }), {}); await b.tap("map"); await b.run("new Promise((r) => setTimeout(r, 200))");
+  assert.deepEqual(await b.run('[...card.shadowRoot.querySelectorAll(".rooms .rm")].map((e) => e.textContent)'), ["Donaudampfschifffahrtsgesellschaft"]);
+  assert.deepEqual(await badLabels(), []);
+  await b.run("calls.length = 0"); await b.tap("pickschlafen"); await b.tap("gostart");
+  assert.deepEqual(await sent(), [["vacuum.clean_area", "vacuum.robbi", { cleaning_area_id: ["schlafen"] }]]);
+  await b.size(1280, 850); await b.run("new Promise((r) => setTimeout(r, 200))"); // turned or resized to the wide layout: the map draws its own labels again
+  assert.deepEqual(await b.run('[card.shadowRoot.querySelectorAll(".rooms .rm").length, card.shadowRoot.querySelectorAll(".lb").length]'), [0, 8]);
 });

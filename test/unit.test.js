@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activity, resolve, roomsFrom, runsFrom, finished, segmentsFrom, traceRooms } from "../dist/saros-20-card.js";
+import { activity, resolve, roomsFrom, runsFrom, finished, segmentsFrom, traceRooms, placeNames } from "../dist/saros-20-card.js";
 import { makeHome, makeHistory, T0 } from "./home.js";
 
 test("finds the robot's and its dock's entities, and nobody else's", () => {
@@ -198,4 +198,18 @@ test("a room carpeted to its walls keeps its own shape and name", () => {
   }
   const both = traceRooms(...picture(100, 66, [...rooms, ...checks(5, 5, 40, 60), ...checks(41, 5, 90, 60)]), segs);
   assert.deepEqual(both.rooms.map((r) => [r.area, r.points]), bare.rooms.map((r) => [r.area, r.points]), "both carpeted");
+});
+
+test("names on the phone map: smaller, on more lines or without icon, but whole, apart and on the map", () => {
+  const measure = (l) => ({ w: l.length * 0.55, h: 1.15 }), map = { w: 294, h: 200 };
+  const room = (id, name, x, y, w, h) => ({ id, name, x: x + w / 2, y: y + h / 2, loop: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] });
+  const put = (...rooms) => Object.fromEntries(placeNames(rooms, map, measure));
+  assert.deepEqual(put(room("k", "Kitchen", 0, 0, 150, 100)).k, { x: 75, y: 50, size: 10, lines: ["Kitchen"], icon: "beside", over: false }, "room enough: one line in the middle");
+  assert.deepEqual(put(room("g", "Guest Bathroom", 0, 0, 56, 60)).g.lines, ["Guest", "Bathroom"]);
+  assert.deepEqual(put(room("w", "Wohn-/Esszimmer", 0, 0, 60, 60)).w.lines, ["Wohn-/", "Esszimmer"]);
+  const z = put(room("s", "Schlafzimmer", 0, 0, 60, 60)).s; assert.deepEqual([z.lines, z.size, z.icon], [["Schlafzimmer"], 8, "above"], "one word is never split");
+  const l = put({ id: "l", name: "Living Room", x: 20, y: 60, loop: [[0, 0], [40, 0], [40, 100], [200, 100], [200, 160], [0, 160]] }).l; assert.ok(l.y > 100 && l.size === 10, "an L: where there is room for it");
+  const o = put(room("t", "Bathroom", 100, 0, 30, 60)).t; assert.deepEqual([o.lines, o.over], [["Bathroom"], true], "a little too long: over the edge, whole");
+  // a word far too long for its room cannot be shown on the map: no lines, so the card adds a button
+  const d = put(room("d", "Donaudampfschifffahrtsraum", 100, 0, 30, 60), room("k", "Kitchen", 130, 0, 150, 100)); assert.deepEqual([d.d.lines, d.d.icon, d.k.lines], [[], "above", ["Kitchen"]]);
 });

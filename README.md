@@ -50,6 +50,8 @@ The home, map and history in these pictures are made up.
 - **The round button** starts the clean. While the robot works, it pauses and resumes.
 - **Full**, next to Room, cleans everything with the current settings.
 - **Show robot map** (the map button on a phone) switches to the robot's own picture.
+- **Long names on a phone** go on two lines or in smaller type. A name that still does not fit its room gets a button
+  under the map; the room itself shows only its icon.
 
 The card draws this map itself, from the robot's map. If you map your home again, the shapes follow; a new
 room appears once you have given it an area (see [Good to know](#good-to-know)).
