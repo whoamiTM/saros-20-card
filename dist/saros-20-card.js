@@ -915,6 +915,7 @@ export class Saros20Card extends Base {
   }
 
   _info(st) {
+    if (this._ui.msg) return [/^(Not sent|Home Assistant refused)/.test(this._ui.msg) ? ICON.warn : ICON.ok, esc(this._ui.msg)];
     if (st.offline) return [ICON.warn, "The robot is offline"];
     const alerts = this._alerts();
     if (alerts.length) return [ICON.warn, alerts.map(esc).join(" · ")];
@@ -1124,12 +1125,18 @@ export class Saros20Card extends Base {
 
   /* ---- taps ---- */
 
+  /** The answer to a tap: on the home page's message line or the map page's tray, for a while. */
+  _say(msg) {
+    this._ui.msg = msg;
+    clearTimeout(this._quiet);
+    if (msg) this._quiet = setTimeout(() => { this._ui.msg = ""; this._draw(); }, 10000);
+  }
   _fire(type, detail) { this.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail })); }
   async _call(domain, service, entity, data = {}, sent = "", act = "") {
     this._ui.msg = "";
     // Home Assistant skips a target it cannot reach without an error: do not call that "sent"
     if ((this._hass.states[entity]?.state ?? "unavailable") === "unavailable") {
-      this._ui.msg = "Not sent: Home Assistant cannot reach it";
+      this._say("Not sent: Home Assistant cannot reach it");
       return this._draw();
     }
     if (act) {
@@ -1139,8 +1146,8 @@ export class Saros20Card extends Base {
     }
     try {
       await this._hass.callService(domain, service, data, { entity_id: entity });
-      this._ui.msg = sent;
-    } catch (e) { if (act) this._sent = null; this._ui.msg = `Home Assistant refused: ${e?.message || e}`; }
+      this._say(sent);
+    } catch (e) { if (act) this._sent = null; this._say(`Home Assistant refused: ${e?.message || e}`); }
     this._draw();
   }
 

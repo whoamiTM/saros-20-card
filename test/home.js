@@ -24,6 +24,7 @@ export function makeHome({ routines = true, mapped = true, dock = true, vacuum =
   add("sensor.robbi_filter", "filter_time_left", "1.25", { unit_of_measurement: "d" }); // user changed the unit: 30 h of 150
   add("button.robbi_reset", "reset_main_brush_consumable", "unknown");
   add("select.robbi_modus", "cleaning_mode", "vacuum", { options: ["vacuum", "vac_and_mop", "mop"] });
+  add("select.robbi_weg", "mop_mode", "standard", { options: ["standard", "deep_plus", "fast"] });
   add("select.robbi_karte", "selected_map", "Ground");
   add("image.robbi_eg", undefined, iso(T0), { friendly_name: "Robbi Ground", entity_picture: "/map.svg?token=a" });
   add("image.robbi_og", undefined, iso(T0), { friendly_name: "Robbi Upstairs", entity_picture: "/wrong.svg?token=b" });
@@ -42,6 +43,7 @@ export function makeHome({ routines = true, mapped = true, dock = true, vacuum =
   }
   // a second robot and an unrelated vacuum: never to be mixed in
   devices["dev-other"] = { id: "dev-other", name: "Other", identifiers: [["roborock", "DUID2"]] };
+  add("vacuum.other", "roborock", "docked", { friendly_name: "Other" }, "dev-other");
   add("sensor.other_status", "status", "error", {}, "dev-other");
   add("button.other_routine", undefined, "unknown", { friendly_name: "Other Party" }, "dev-other");
   entities["vacuum.different_brand"] = { entity_id: "vacuum.different_brand", platform: "demo", device_id: "x" };

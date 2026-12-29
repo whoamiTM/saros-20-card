@@ -1,0 +1,110 @@
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import { launch } from "./browser.js";
+import { runsFrom, resolve } from "../dist/saros-20-card.js";
+import { makeHome, makeHistory, T0 } from "./home.js";
+
+let b;
+before(async () => { b = await launch(); });
+after(async () => { await b.close(); });
+const all = async () => b.run("calls.splice(0)");
+const sent = async () => (await all()).filter((c) => c[0] !== "ws");
+const wait = (ms) => b.run(`new Promise((r) => setTimeout(r, ${ms}))`);
+
+test("the home page says when a command was refused or could not be sent", async () => {
+  for (const [w, h] of [[1280, 850], [390, 844]]) {
+    await b.size(w, h); await b.open(makeHome(), {});
+    await b.run('window.refuse = "device busy"'); await b.tap("routinebutton.robbi_morgen");
+    assert.match(await b.text(), /refused: device busy/);
+    await b.run('window.refuse = ""'); await b.tap("full"); assert.match(await b.text(), /Full clean sent/);
+  }
+  await b.size(1280, 850);
+});
+
+test("after a floor change only that floor's rooms are cleaned", async () => {
+  await b.open(makeHome(), {}); await b.tap("map"); await b.tap("pickpantry");
+  await b.run('set("select.robbi_karte", "Upstairs")'); await wait(200); await all();
+  await b.tap("gostart"); assert.deepEqual(await sent(), [], "the pick from downstairs is not sent upstairs");
+  await b.tap("pickattic"); await b.tap("gostart");
+  assert.deepEqual(await sent(), [["vacuum.clean_area", "vacuum.robbi", { cleaning_area_id: ["attic"] }]]);
+});
+
+test("another vacuum in the settings: commands, rooms and history are all its own", async () => {
+  await b.open(makeHome(), makeHistory());
+  const first = await all(); assert.deepEqual(first.map((c) => c[2].entity_id), ["vacuum.robbi"]);
+  await b.run('card.setConfig({ entity: "vacuum.other" }); card.hass = { ...card.hass };'); await wait(100);
+  assert.deepEqual((await all()).map((c) => c[2].entity_id), ["vacuum.other"]);
+  await b.tap("dock"); assert.deepEqual(await sent(), [["vacuum.return_to_base", "vacuum.other", {}]]);
+  assert.doesNotMatch(await b.text(), /Morning/);
+});
+
+test("'sent' appears only once Home Assistant has answered", async () => {
+  await b.open(makeHome(), {}); await b.tap("map"); await b.tap("pickatelier");
+  await b.run("window.hold = new Promise((r) => { window.release = r; }); 0"); await b.tap("gostart");
+  assert.doesNotMatch(await b.text(), /Sent/); await b.run("release()"); await wait(80); assert.match(await b.text(), /Sent: 1 room/);
+});
+
+test("every setting's name is the option it sends", async () => {
+  await b.open(makeHome(), {}); await b.tap("map"); await b.tap("panel");
+  const seen = await b.run(`[...card.shadowRoot.querySelectorAll(".panel [data-act]")].filter((e) => e.dataset.arg !== "close").map((e) => [e.dataset.act, e.dataset.arg, e.getAttribute("aria-label") || e.textContent])`);
+  assert.equal(seen.length, 9);
+  for (const [, arg, label] of seen) assert.equal(label.toLowerCase().replaceAll(" ", "_"), arg);
+  await all(); await b.tap("routefast");
+  assert.deepEqual(await sent(), [["select.select_option", "select.robbi_weg", { option: "fast" }]]);
+});
+
+test("a reset asks for exactly the press it names", async () => {
+  await b.open(makeHome(), {}); await b.tap("resetbutton.robbi_reset");
+  const [, d] = await b.run("fired.pop()");
+  assert.deepEqual([d.action, d.config.tap_action.action, d.config.tap_action.perform_action, d.config.tap_action.target], ["tap", "perform-action", "button.press", { entity_id: "button.robbi_reset" }]);
+});
+
+test("history asks for ten days of this robot's own sensors", async () => {
+  await b.open(makeHome(), makeHistory()); await all(); await b.tap("history");
+  const m = (await all()).find((c) => c[1].startsWith("history"))[2];
+  assert.deepEqual([...m.entity_ids].sort(), ["button.robbi_abend", "button.robbi_geloescht", "button.robbi_morgen", "sensor.robbi_beginn", "sensor.robbi_dauer", "sensor.robbi_ende", "sensor.robbi_flaeche", "sensor.robbi_raum", "sensor.robbi_zustand"]);
+  assert.ok(Math.abs(Date.now() - Date.parse(m.start_time) - 10 * 864e5) < 60000);
+});
+
+test("two cleans close together keep their own figures and events", () => {
+  const iso = (t) => new Date(t * 1000).toISOString(), row = (t, s) => ({ s: String(s), lu: t }), a = T0, c = T0 + 700; // the second starts 100 s after the first ended
+  const [two, one] = runsFrom({
+    b: [row(a + 602, iso(a)), row(c + 302, iso(c))], e: [row(a + 602, iso(a + 600)), row(c + 302, iso(c + 300))],
+    ar: [row(a + 590, 20), row(c + 5, 0), row(c + 290, 5)], ti: [row(a + 590, 10), row(c + 5, 0), row(c + 290, 5)],
+    s: [row(a - 10, "charging"), row(a + 1, "segment_cleaning"), row(a + 602, "returning_home"), row(a + 640, "charging"), row(c + 1, "segment_cleaning"), row(c + 100, "paused"), row(c + 302, "returning_home")],
+  }, { begin: "b", end: "e", area: "ar", time: "ti", status: "s" }, String);
+  assert.deepEqual([one.area, one.mins, two.area, two.mins], [20, 10, 5, 5]);
+  assert.deepEqual([one.events.map((x) => x.v).includes("paused"), one.ok, two.ok], [false, true, false]);
+});
+
+test("unknown results, patrols, converted times", async () => {
+  const h = makeHistory(), t = T0 + 2 * 86400, iso = (x) => new Date(x * 1000).toISOString();
+  h["sensor.robbi_beginn"].push({ s: iso(t), lu: t + 301 }); h["sensor.robbi_ende"].push({ s: iso(t + 300), lu: t + 301 });
+  h["sensor.robbi_zustand"].push({ s: "patrol", lu: t + 1 }, { s: "returning_home", lu: t + 301 });
+  h["sensor.robbi_dauer"] = [{ s: "0.5", lu: T0 + 1700 }, { s: "0.16", lu: T0 + 86900 }]; // this home shows hours
+  await b.open(makeHome(), h); await b.tap("history");
+  const rows = () => b.run('[...card.shadowRoot.querySelectorAll(".run")].map((e) => [e.querySelector(".badge").getAttribute("aria-label"), e.innerText.replace(/\\s+/g, " ")])');
+  const clean = await rows();
+  assert.deepEqual(clean.map((r) => r[0]), ["Interrupted", "Finished", "Result unknown"]);
+  assert.match(clean[1][1], /Morning 30 min 42 m²/); assert.match(clean[0][1], /10 min 6 m²/);
+  await b.tap("cruise1"); const cruise = await rows(); assert.equal(cruise.length, 1); assert.match(cruise[0][1], /Cruise/);
+});
+
+test("room names are text, never markup", async () => {
+  const h = makeHome(); h.areas.pantry.name = '<img src=x onerror="window.hacked=1">'; h.areas.atelier.name = "A & <b>B</b>";
+  await b.open(h, {}); await b.tap("map"); await wait(200);
+  assert.equal(await b.run('card.shadowRoot.querySelectorAll(".lb img, .lb b").length'), 0); assert.equal(await b.run("window.hacked"), undefined);
+  assert.match(await b.text(), /A & <b>B<\/b>/);
+});
+
+test("robot and dock errors are shown", async () => {
+  await b.open(makeHome(), {});
+  await b.run('set("sensor.robbi_fehler", "main_brush_jammed")'); assert.match(await b.text(), /Main brush jammed/);
+  await b.run('set("sensor.robbi_fehler", "none")'); await b.run('set("sensor.station_fehler", "duct_blockage")'); assert.match(await b.text(), /Dock: Duct blockage/);
+});
+
+test("dates and times follow the user's language, clock and time zone", async () => {
+  const show = async (locale, tz) => { await b.open({ ...makeHome(), locale, config: { time_zone: tz } }, {}); return b.run('card.shadowRoot.querySelector(".pill").innerText.replace(/\\s+/g, " ")'); };
+  assert.match(await show({ language: "en", time_format: "12", time_zone: "server" }, "America/New_York"), /3\/4 04:00 AM/);
+  assert.match(await show({ language: "de", time_format: "24", time_zone: "server" }, "Asia/Tokyo"), /4\.3\. 18:00/);
+});
