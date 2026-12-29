@@ -107,29 +107,41 @@ export function resolve(hass, entity) {
   return out;
 }
 
-/** The rooms that can be cleaned: areas mapped to segments of the map in use. */
-export function roomsFrom(hass, entry, mapName) {
-  const opt = entry?.options?.vacuum || {};
-  const mapping = opt.area_mapping || {};
-  const flagOf = (seg) => String(seg).split("_")[0];
-  // The robot silently ignores segments of another map, so offer only the loaded map's rooms.
-  const current = new Set(
-    (opt.last_seen_segments || []).filter((s) => (s.group || `Map ${flagOf(s.id)}`) === mapName).map((s) => flagOf(s.id)));
-  return Object.entries(mapping)
-    .filter(([, segs]) => segs?.length && (!current.size || segs.some((s) => current.has(flagOf(s)))))
+/** The floor the robot has loaded: { flag, rooms } or null when that is not certain. `maps` is
+ *  the robot's own list (roborock.get_maps). The list Home Assistant saved when the areas were
+ *  mapped can be out of date: it only serves when the robot's own cannot be read, and then the
+ *  room numbers stay unknown (rooms: null). */
+function floorOf(entry, maps, mapName) {
+  if (maps) {
+    const m = maps.find((x) => (x.name || `Map ${x.flag}`) === mapName) || (maps.length === 1 ? maps[0] : null);
+    return m && { flag: String(m.flag), rooms: new Set(Object.keys(m.rooms || {}).map(Number)) };
+  }
+  const opt = entry?.options?.vacuum || {}, flagOf = (seg) => String(seg).split("_")[0];
+  const named = (opt.last_seen_segments || []).find((x) => (x.group || `Map ${flagOf(x.id)}`) === mapName);
+  if (named) return { flag: flagOf(named.id), rooms: null };
+  const flags = new Set(Object.values(opt.area_mapping || {}).flat().map(flagOf));
+  return flags.size === 1 ? { flag: [...flags][0], rooms: null } : null;
+}
+
+/** The rooms that can be cleaned: areas mapped to rooms of the loaded floor. The robot silently
+ *  ignores rooms of another floor, so without a certain floor there are none. */
+export function roomsFrom(hass, entry, maps, mapName) {
+  const floor = floorOf(entry, maps, mapName);
+  if (!floor) return [];
+  const here = (seg) => { const [flag, n] = String(seg).split("_"); return flag === floor.flag && (!floor.rooms || floor.rooms.has(Number(n))); };
+  return Object.entries(entry?.options?.vacuum?.area_mapping || {})
+    .filter(([, segs]) => segs?.some(here))
     .map(([id]) => ({ id, name: hass.areas?.[id]?.name || id }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Room numbers of the loaded map, each with the area it is mapped to (if any). */
-export function segmentsFrom(entry, mapName) {
-  const opt = entry?.options?.vacuum || {};
-  const all = (opt.last_seen_segments || []).map((s) => { const [flag, n] = String(s.id).split("_"); return { flag, n: Number(n), id: s.id, map: s.group || `Map ${flag}` }; });
-  const here = all.filter((s) => s.map === mapName);
-  const use = here.length ? here : new Set(all.map((s) => s.flag)).size === 1 ? all : [];
-  const area = {};
-  for (const [id, segs] of Object.entries(opt.area_mapping || {})) for (const x of segs || []) area[x] = id;
-  return use.map((s) => ({ n: s.n, area: area[s.id] }));
+/** Every room number on the loaded floor, each with the area it is mapped to (if any). Empty when
+ *  the robot's own list is missing: a stale list could put a name on the wrong shape. */
+export function segmentsFrom(entry, maps, mapName) {
+  const floor = floorOf(entry, maps, mapName), area = {};
+  if (!floor?.rooms) return [];
+  for (const [id, segs] of Object.entries(entry?.options?.vacuum?.area_mapping || {})) for (const x of segs || []) area[x] = id;
+  return [...floor.rooms].map((n) => ({ n, area: area[`${floor.flag}_${n}`] }));
 }
 
 /* ------------------------------------------------------------ map tracing */
@@ -331,6 +343,8 @@ function touching(a, b, w, h) {
 // history/history_during_period rows -> [{t: seconds, v: state}], oldest first
 const rowsOf = (hist, id) =>
   ((id && hist[id]) || []).map((r) => ({ t: r.lc ?? r.lu, v: r.s })).filter((r) => !BAD.includes(r.v));
+// the same with the gaps left in (v: null): a blank sensor ends what it said before
+const gapsOf = (hist, id) => ((id && hist[id]) || []).map((r) => ({ t: r.lc ?? r.lu, v: BAD.includes(r.s) ? null : r.s }));
 const lastBefore = (rows, t) => {
   let hit = null;
   for (const r of rows) if (r.t <= t) hit = r;
@@ -341,9 +355,9 @@ const lastBefore = (rows, t) => {
 export function runsFrom(hist, ids, routineName) {
   const begins = rowsOf(hist, ids.begin);
   const statuses = rowsOf(hist, ids.status).filter((r, i, a) => !i || a[i - 1].v !== r.v);
-  const rooms = rowsOf(hist, ids.room);
-  const areas = rowsOf(hist, ids.area);
-  const times = rowsOf(hist, ids.time);
+  const rooms = gapsOf(hist, ids.room);
+  const areas = gapsOf(hist, ids.area);
+  const times = gapsOf(hist, ids.time);
   const seen = new Set();
   const runs = [];
   for (const row of rowsOf(hist, ids.end)) {
@@ -360,8 +374,10 @@ export function runsFrom(hist, ids, routineName) {
   runs.forEach((run, i) => {
     const next = runs[i + 1]?.begin ?? Infinity;
     const settle = Math.min(run.seenAt + 60, next - 1);
-    run.area = parseFloat(lastBefore(areas, settle)?.v ?? NaN);
-    run.mins = parseFloat(lastBefore(times, settle)?.v ?? NaN);
+    // both count from 0 in every clean: a figure from before this one is another clean's
+    const figure = (rows) => { const x = lastBefore(rows, settle); return x && x.t >= run.begin - 5 ? parseFloat(x.v ?? NaN) : NaN; };
+    run.area = figure(areas);
+    run.mins = figure(times);
     let best = 120;
     for (const id of ids.routines || [])
       for (const p of rowsOf(hist, id)) {
@@ -380,29 +396,29 @@ export function runsFrom(hist, ids, routineName) {
 
 /** true = finished, false = interrupted (it never cleaned, or its last trip home did not
  *  start from cleaning; a pause that was resumed and finished counts as finished),
- *  null = no trip home was recorded, so no claim either way. */
+ *  null = no final trip home was recorded, so no claim either way. */
 export function finished(statuses) {
   const v = statuses.map((s) => s.v);
   const home = v.lastIndexOf("returning_home");
-  if (home < 1) return null;
+  if (home < 1 || v.slice(home).some((s) => CLEANING.includes(s))) return null; // it went out again after that one
   return CLEANING.includes(v[home - 1]) && v.some((s) => CLEANING.includes(s));
 }
 
 function roomSteps(run, rooms, statuses) {
   const inRun = rooms.filter((r) => r.t >= run.begin - 5 && r.t <= run.end);
-  // It never left the room it started in (the dock's own room): nothing changed, so nothing
-  // was logged during the run, but the last room before it is the one it cleaned.
-  const home = lastBefore(rooms, run.begin);
-  if (!inRun.length && home && statuses.some((s) => CLEANING.includes(s.v))) return [{ s: 0, v: home.v }];
+  // The room it started in (the dock's) changed before the run, so nothing was logged for it.
+  // It counts if the robot was cleaning there long enough before the next room, or never left.
+  const home = lastBefore(rooms, run.begin - 5.001)?.v, work = statuses.find((x) => CLEANING.includes(x.v));
+  if (home && work && (!inRun.length || inRun[0].t - work.t >= ROOM_STEP_S)) inRun.unshift({ t: work.t, v: home, start: true, stayed: !inRun.length });
   const out = [];
   let passing = [];
   inRun.forEach((r, i) => {
     const stay = (inRun[i + 1]?.t ?? run.end) - r.t;
     const st = lastBefore(statuses, r.t)?.v;
-    if (!CLEANING.includes(st) && st !== "paused") { passing = []; return; }
-    if (stay < ROOM_STEP_S) { passing.push(r); return; }
+    if (r.v === null || (!CLEANING.includes(st) && st !== "paused")) { passing = []; return; }
+    if (stay < ROOM_STEP_S && !r.stayed) { passing.push(r); return; }
     const first = passing.find((p) => p.v === r.v) || r;
-    if (out[out.length - 1]?.v !== r.v) out.push({ s: Math.max(0, first.t - run.begin), v: r.v });
+    if (out[out.length - 1]?.v !== r.v) out.push({ s: r.start ? 0 : Math.max(0, first.t - run.begin), v: r.v });
     passing = [];
   });
   return out;
@@ -685,7 +701,7 @@ export class Saros20Card extends Base {
     if (!String(config.entity).startsWith("vacuum.")) throw new Error("entity must be a vacuum");
     const turn = Number(config.map_rotation || 0);
     if (![0, 90, 180, 270].includes(turn)) throw new Error("map_rotation must be 0, 90, 180 or 270");
-    if (config.entity !== this._config?.entity) { this._made = this._shots = this._entry = this._runs = this._ids = undefined; }
+    if (config.entity !== this._config?.entity) { this._made = this._shots = this._maps = this._names = this._entry = this._runs = this._ids = undefined; }
     this._config = config;
     this._turn = turn;
     this._draw();
@@ -732,9 +748,16 @@ export class Saros20Card extends Base {
     const entity = this._config.entity;
     if (this._entry === undefined) this._entry = null;
     try {
-      const entry = await this._hass.callWS({ type: "config/entity_registry/get", entity_id: entity });
+      const [entries, maps] = await Promise.all([
+        this._hass.callWS({ type: "config/entity_registry/get_entries", entity_ids: [entity, ...this._ids.maps] }),
+        // a read: the robot's current floors and rooms
+        this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "get_maps", target: { entity_id: entity }, return_response: true })
+          .then((x) => x.response[entity].maps, () => null),
+      ]);
       if (entity !== this._config.entity) return;
-      this._entry = entry;
+      this._entry = entries[entity] || {};
+      this._names = Object.fromEntries(Object.entries(entries).map(([id, e]) => [id, e?.original_name])); // the map's name, also when its entity was renamed
+      this._maps = maps?.length ? maps : null;
       this._roomsError = false;
     } catch (e) { this._roomsError = true; }
     this._draw();
@@ -783,8 +806,9 @@ export class Saros20Card extends Base {
     const offline = BAD.includes(v);
     const busy = v === "cleaning" || v === "returning";
     // The robot turns its own pause into idle after 10 minutes, and washes its mop or
-    // recharges "docked" in the middle of a job. Start then continues that same job.
-    const held = !busy && (v === "paused" || (on && (v === "idle" || v === "docked")));
+    // recharges "docked" in the middle of a job; an error leaves the job open too. Start then
+    // continues that same job.
+    const held = !busy && (v === "paused" || (on && ["idle", "docked", "error"].includes(v)));
     const act = offline ? "none" : busy ? "pause" : held ? "resume" : "start";
     // Home Assistant can take half a minute to see a command take effect: until it does, or
     // a minute has passed, do not offer the same command again.
@@ -820,10 +844,10 @@ export class Saros20Card extends Base {
   /** Cleaning time in minutes, whatever unit the user shows that sensor in. */
   _mins(v) { return v * (HOURS[this._s("time")?.attributes.unit_of_measurement] ?? HOURS.min) * 60; }
 
-  _rooms() { return this._entry ? roomsFrom(this._hass, this._entry, this._s("selectedMap")?.state) : []; }
+  _rooms() { return this._entry ? roomsFrom(this._hass, this._entry, this._maps, this._s("selectedMap")?.state) : []; }
   _mapUrl() {
     const { maps } = this._ids, now = this._s("selectedMap")?.state;
-    const id = maps.find((m) => this._short(m) === now) || (maps.length === 1 || !now ? maps[0] : undefined);
+    const id = maps.find((m) => (this._names?.[m] ?? this._short(m)) === now) || (maps.length === 1 || !now ? maps[0] : undefined);
     const s = id && this._hass.states[id];
     if (!s || s.state === "unavailable" || !s.attributes.entity_picture) return null;
     const url = s.attributes.entity_picture;
@@ -848,7 +872,7 @@ export class Saros20Card extends Base {
   /** The traced rooms: undefined = not ready yet, null = this map cannot be traced. */
   _plan(url) {
     if (url && this._entry === null && !this._roomsError) return undefined; // rooms still loading
-    const segs = segmentsFrom(this._entry, this._s("selectedMap")?.state);
+    const segs = segmentsFrom(this._entry, this._maps, this._s("selectedMap")?.state);
     if (!url || !segs.some((s) => s.area)) return null;
     return this._work("plan", `${url}|${this._turn}|${JSON.stringify(segs)}`, url, (img) => {
       const g = pixels(img);
@@ -1016,13 +1040,14 @@ export class Saros20Card extends Base {
       const live = u.live ?? (st.busy || st.held);
       const plan = live ? null : this._plan(url);
       const pic = plan === null ? this._picOf("map", url) : null;
-      const shown = plan ? this._planView(plan, rooms, picked, roomTab) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? "" : '<div class="note">No map from the robot yet.</div>';
+      const shown = plan ? this._planView(plan, rooms, picked, roomTab) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? "" : `<div class="note">${i.maps.length > 1 ? "Cannot tell which floor the robot has loaded, so its map is not shown." : "No map from the robot yet."}</div>`;
       swap = url && (plan || live) ? this._btn("live", `<span>${live ? "Show rooms" : "Show robot map"}</span>${svg(18, '<path d="M3 6.5L9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>')}`, { cls: "swap", arg: live ? "" : "1", label: live ? "Show rooms" : "Show robot map" }) : "";
       left = `<div class="mapbox">${shown}</div>`;
       // rooms that have no shape to tap get a button
       const chips = plan === undefined ? [] : rooms.filter((r) => !plan?.rooms.some((x) => x.area === r.id));
       if (roomTab && chips.length) left += `<div class="rooms scroll" data-keep="rooms">${chips.map((r) => this._btn("pick", esc(r.name), { cls: "rm", arg: r.id, attrs: `aria-pressed="${picked.includes(r.id)}"` })).join("")}</div>`;
       if (roomTab && !rooms.length && this._roomsError) left += `<div class="note">Could not read your rooms from Home Assistant. ${this._btn("reload", "Try again")}</div>`;
+      else if (roomTab && !rooms.length && this._entry && !floorOf(this._entry, this._maps, this._s("selectedMap")?.state) && Object.keys(this._entry.options?.vacuum?.area_mapping || {}).length) left += '<div class="note">Cannot tell which floor the robot has loaded, so no rooms are offered. A full clean still works.</div>';
       else if (roomTab && !rooms.length && this._entry) left += `<div class="note">To clean single rooms, tell Home Assistant which robot room is which area: open the vacuum, then its settings, and choose <b>Map vacuum segments to areas</b>. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;
     }
     const mode = this._live("mode"), vac = this._s("vacuum"), water = this._s("water"); // it reads unknown on and off after a clean: keep its row
@@ -1160,8 +1185,8 @@ export class Saros20Card extends Base {
     const st = this._state();
     switch (act) {
       case "home": go("home"); break;
-      case "map": go("map"); break;
-      case "rooms": go("map"); u.tab = this._routines().length ? "Routine" : "Room"; break;
+      case "map": go("map"); this._loadRooms(); break;
+      case "rooms": go("map"); u.tab = this._routines().length ? "Routine" : "Room"; this._loadRooms(); break;
       case "history": go("history"); this._loadRuns(); this._loadShots(); break;
       case "open": u.open = Number(arg); u.details = null; break;
       case "list": u.open = null; break;

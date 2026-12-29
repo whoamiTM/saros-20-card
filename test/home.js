@@ -53,6 +53,8 @@ export function makeHome({ routines = true, mapped = true, dock = true, vacuum =
   } : {} } };
   return {
     states, entities, devices, entry,
+    maps: [{ flag: 0, name: "Ground", rooms: { 16: "A", 17: "P" } }, { flag: 1, name: "Upstairs", rooms: { 16: "T" } }],
+    names: { "image.robbi_eg": "Ground", "image.robbi_og": "Upstairs" },
     areas: { atelier: { name: "Atelier" }, pantry: { name: "Pantry" }, attic: { name: "Attic" } },
     locale: { language: "en", time_format: "24", time_zone: "server" }, config: { time_zone: "UTC" },
   };

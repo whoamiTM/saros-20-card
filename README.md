@@ -51,7 +51,8 @@ The home, map and history in these pictures are made up.
 - **Full**, next to Room, cleans everything with the current settings.
 - **Show robot map** (the map button on a phone) switches to the robot's own picture.
 
-The card draws this map itself, from the robot's map. If you map your home again, the shapes follow.
+The card draws this map itself, from the robot's map. If you map your home again, the shapes follow; a new
+room appears once you have given it an area (see [Good to know](#good-to-know)).
 
 ### Cleaning settings
 

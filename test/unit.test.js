@@ -17,16 +17,23 @@ test("a vacuum of another integration, or a missing one, is refused", () => {
   assert.equal(resolve(makeHome(), "vacuum.nope").ok, false);
 });
 test("only rooms of the loaded map are offered", () => {
-  const h = makeHome();
-  assert.deepEqual(roomsFrom(h, h.entry, "Ground").map((r) => r.id), ["atelier", "pantry"]);
-  assert.deepEqual(roomsFrom(h, h.entry, "Upstairs").map((r) => r.id), ["attic"]);
-  assert.deepEqual(roomsFrom(h, h.entry, undefined).map((r) => r.id), ["atelier", "attic", "pantry"]);
-  assert.deepEqual(roomsFrom(h, { options: {} }, "Ground"), []);
+  const h = makeHome(), ids = (maps, name, entry = h.entry) => roomsFrom(h, entry, maps, name).map((r) => r.id);
+  for (const maps of [h.maps, null]) { // null: the robot's own list could not be read
+    assert.deepEqual(ids(maps, "Ground"), ["atelier", "pantry"]);
+    assert.deepEqual(ids(maps, "Upstairs"), ["attic"]);
+    assert.deepEqual(ids(maps, undefined), [], "two floors and no idea which: offer nothing");
+    assert.deepEqual(ids(maps, "Ground", { options: {} }), []);
+  }
+  const renamed = structuredClone(h.maps); renamed[1].name = "Attic floor"; // in the app, after the areas were mapped
+  assert.deepEqual(ids(renamed, "Attic floor"), ["attic"]);
+  assert.deepEqual(ids(null, "Attic floor"), []);
+  const gone = structuredClone(h.maps); delete gone[0].rooms[17];
+  assert.deepEqual(ids(gone, "Ground"), ["atelier"], "a room the robot no longer has is not offered");
 });
 test("unnamed maps match Home Assistant's 'Map 0'", () => {
-  const h = makeHome();
+  const h = makeHome(), maps = [{ flag: 0, name: "", rooms: { 1: "x" } }, { flag: 1, name: null, rooms: { 1: "y" } }];
   const entry = { options: { vacuum: { area_mapping: { atelier: ["0_1"], attic: ["1_1"] }, last_seen_segments: [{ id: "0_1", group: "" }, { id: "1_1", group: "" }] } } };
-  assert.deepEqual(roomsFrom(h, entry, "Map 0").map((r) => r.id), ["atelier"]);
+  for (const m of [maps, null]) assert.deepEqual(roomsFrom(h, entry, m, "Map 0").map((r) => r.id), ["atelier"]);
 });
 // a picture of w x h map cells, 4 pixels each; paint = [[colour, x0, y0, x1, y1], ...] in cells
 function picture(w, h, paint) {
@@ -62,10 +69,36 @@ test("nothing to trace is null", () => {
   assert.equal(traceRooms(...picture(20, 20, [[C.r1, 2, 2, 18, 18]]), []), null);
   assert.equal(traceRooms(new Uint8Array(0), 0, 0, [{ n: 1, area: "a" }]), null);
 });
-test("room numbers come from the loaded map only", () => {
-  const { entry } = makeHome();
-  assert.deepEqual(segmentsFrom(entry, "Ground"), [{ n: 16, area: "atelier" }, { n: 17, area: "pantry" }]);
-  assert.deepEqual(segmentsFrom(entry, "Unknown floor"), [], "two floors and no idea which: do not guess");
+test("room numbers come from the robot's own list of the loaded map", () => {
+  const { entry, maps } = makeHome();
+  assert.deepEqual(segmentsFrom(entry, maps, "Ground"), [{ n: 16, area: "atelier" }, { n: 17, area: "pantry" }]);
+  assert.deepEqual(segmentsFrom(entry, maps, "Unknown floor"), []);
+  assert.deepEqual(segmentsFrom(entry, null, "Ground"), [], "without that list nothing is traced: the saved one can be out of date");
+  // room 12 was added in the app; it shares its colour with room 2, which is all the saved list knows
+  const old = { options: { vacuum: { area_mapping: { kitchen: ["0_2"], hall: ["0_3"] }, last_seen_segments: [{ id: "0_2", group: "Ground" }, { id: "0_3", group: "Ground" }] } } };
+  const now = [{ flag: 0, name: "Ground", rooms: { 2: "Kitchen", 3: "Hall", 12: "New room" } }];
+  const t = traceRooms(...picture(80, 40, [[C.r2, 5, 5, 20, 20], [C.r3, 21, 5, 34, 35], [C.r2, 36, 5, 75, 35]]), segmentsFrom(old, now, "Ground"));
+  assert.deepEqual(t.rooms.map((r) => r.area).filter(Boolean), ["hall"], "the big new room is not called kitchen");
+});
+test("what happened after the last trip home counts", () => {
+  const f = (...v) => finished(v.map((x) => ({ v: x })));
+  assert.equal(f("segment_cleaning", "returning_home", "charging", "segment_cleaning", "error"), null);
+  assert.equal(f("segment_cleaning", "returning_home", "charging", "segment_cleaning", "returning_home", "charging"), true);
+});
+const one = (rows) => { const at = (t) => new Date(t * 1000).toISOString(), row = ([t, s]) => ({ s: String(s), lu: T0 + t });
+  return runsFrom({ b: [row([-9000, at(T0 - 90000)]), row([1802, at(T0)])], e: [row([-9000, at(T0 - 80000)]), row([1802, at(T0 + 1800)])],
+    s: [[-9000, "charging"], [30, "segment_cleaning"], [1802, "returning_home"]].map(row), r: (rows.r || []).map(row), a: (rows.a || []).map(row), t: (rows.t || []).map(row) },
+  { begin: "b", end: "e", room: "r", status: "s", area: "a", time: "t" }, String)[0]; };
+test("the room it started in is a step too, if it stayed to clean it", () => {
+  assert.deepEqual(one({ r: [[-5000, "Kitchen"], [1200, "Hall"]] }).steps, [{ s: 0, v: "Kitchen" }, { s: 1200, v: "Hall" }]);
+  assert.deepEqual(one({ r: [[-5000, "Kitchen"], [60, "Hall"]] }).steps, [{ s: 60, v: "Hall" }], "only left the dock from there");
+});
+test("a sensor that went blank is unknown, not its last value", () => {
+  assert.deepEqual(one({ r: [[-5000, "Dock"], [40, "Kitchen"], [50, "unknown"], [900, "Hall"]] }).steps, [{ s: 900, v: "Hall" }], "ten seconds in the kitchen are no clean kitchen");
+  assert.deepEqual(one({ r: [[-5000, "unavailable"]] }).steps, []);
+  const x = one({ a: [[-9000, 42], [10, "unavailable"]], t: [[-9000, 30], [20, 0], [600, 9], [700, "unknown"]] });
+  assert.deepEqual([x.area, x.mins], [NaN, NaN]);
+  assert.equal(one({ a: [[-9000, 42], [20, 0], [1700, 31]] }).area, 31);
 });
 test("runs come out of plain recorder history", () => {
   const ids = resolve(makeHome(), "vacuum.robbi");

@@ -51,6 +51,7 @@ export function home({ working = false } = {}) {
   for (const n of ["After dinner", "Bedrooms", "Mop the kitchen", "Whole house"]) add(routine(n), undefined, "unknown", { friendly_name: `Saros 20 ${n}` });
   const area_mapping = Object.fromEntries(ROOMS.map((r) => [r[1], [`0_${r[0]}`]]));
   return {
+    maps: [{ flag: 0, name: "", rooms: Object.fromEntries(ROOMS.map((r) => [r[0], r[2]])) }], names: { "image.map": "Map 0" },
     states, entities, shots: RUNS.map((r) => `${r.b + r.mins * 60}.png`),
     devices: { robot: { id: "robot", name: "Saros 20", identifiers: [["roborock", "DEMO"]] }, dock: { id: "dock", name: "Saros 20 Dock", identifiers: [["roborock", "DEMO_dock"]] } },
     areas: Object.fromEntries(ROOMS.map((r) => [r[1], { name: r[2] }])),

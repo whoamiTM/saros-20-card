@@ -65,6 +65,7 @@ for what, got, want in [
     ("the floor just cleaned, not the first in the list", run(JUST, ground="2030-01-01T00:00:00+00:00", up="2030-03-04T09:59:50+00:00"), ("image.snapshot", "image.up", NAME, "00:02:00")),
     ("an unavailable map is passed over", run(JUST, ground="unavailable"), ("image.snapshot", "image.up", NAME, "00:02:00")),
     ("no map at all: nothing", run(JUST, ground="unavailable", up="unknown"), None),
+    ("both maps stamped alike, as after a reload: nothing, it could be either", run(JUST, up="2030-03-04T09:59:50+00:00"), None),
     ("a new clean is running: nothing", run(JUST, job="on"), None),
     ("an old clean coming back after a restart: nothing", run("2030-03-04T09:00:00+00:00"), None),
     ("not a time: nothing", run("garbage"), None),

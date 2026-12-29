@@ -31,9 +31,10 @@ test("after a floor change only that floor's rooms are cleaned", async () => {
 
 test("another vacuum in the settings: commands, rooms and history are all its own", async () => {
   await b.open(makeHome(), makeHistory());
-  const first = await all(); assert.deepEqual(first.map((c) => c[2].entity_id), ["vacuum.robbi"]);
+  const first = await all(); const whose = (c) => [c[1], (c[2].entity_ids || [c[2].target.entity_id])[0]];
+  assert.deepEqual(first.map(whose), [["config/entity_registry/get_entries", "vacuum.robbi"], ["call_service", "vacuum.robbi"]]);
   await b.run('card.setConfig({ entity: "vacuum.other" }); card.hass = { ...card.hass };'); await wait(100);
-  assert.deepEqual((await all()).map((c) => c[2].entity_id), ["vacuum.other"]);
+  assert.deepEqual((await all()).map(whose), [["config/entity_registry/get_entries", "vacuum.other"], ["call_service", "vacuum.other"]]);
   await b.tap("dock"); assert.deepEqual(await sent(), [["vacuum.return_to_base", "vacuum.other", {}]]);
   assert.doesNotMatch(await b.text(), /Morning/);
 });
@@ -107,4 +108,28 @@ test("dates and times follow the user's language, clock and time zone", async ()
   const show = async (locale, tz) => { await b.open({ ...makeHome(), locale, config: { time_zone: tz } }, {}); return b.run('card.shadowRoot.querySelector(".pill").innerText.replace(/\\s+/g, " ")'); };
   assert.match(await show({ language: "en", time_format: "12", time_zone: "server" }, "America/New_York"), /3\/4 04:00 AM/);
   assert.match(await show({ language: "de", time_format: "24", time_zone: "server" }, "Asia/Tokyo"), /4\.3\. 18:00/);
+});
+
+test("an error in the middle of a job offers Resume, never a new full clean", async () => {
+  await b.open(makeHome({ vacuum: "error", job: "on" }), {});
+  await b.tap("full"); assert.deepEqual(await sent(), []);
+  await b.tap("holdresume"); assert.deepEqual(await sent(), [["vacuum.start", "vacuum.robbi", {}]]); assert.doesNotMatch(await b.text(), /Full clean/);
+});
+
+test("a renamed map picture is still found; an unknown floor offers nothing", async () => {
+  const h = makeHome(); h.entities["image.robbi_eg"].name = "My plan"; h.states["image.robbi_eg"].attributes.friendly_name = "Robbi My plan";
+  b.seen.length = 0; await b.open(h, {}); await b.tap("map"); await wait(200);
+  assert.deepEqual([...new Set(b.seen)], ["/map.svg"]); assert.equal(await b.run('card.shadowRoot.querySelectorAll(".plan polygon").length'), 4);
+  const g = makeHome(); g.states["select.robbi_karte"].state = "Cellar"; await b.open(g, {}); await b.tap("map"); await wait(200);
+  assert.equal(await b.run('card.shadowRoot.querySelectorAll("[data-act=pick]").length'), 0); assert.match(await b.text(), /which floor/);
+});
+
+test("without the robot's own room list: picture and buttons, no shapes", async () => {
+  await b.open({ ...makeHome(), maps: null }, {}); await b.tap("map"); await wait(250);
+  assert.deepEqual(await b.run('[card.shadowRoot.querySelectorAll(".plan").length, card.shadowRoot.querySelectorAll(".rooms .rm").length, card.shadowRoot.querySelectorAll(".mapbox img").length]'), [0, 2, 1]);
+});
+
+test("rooms changed in the app are picked up when the map is opened", async () => {
+  await b.open(makeHome(), {}); await b.run("home.maps[0].rooms = { 16: 'A' }; 0"); await b.tap("map"); await wait(250);
+  assert.deepEqual(await b.run('[...card.shadowRoot.querySelectorAll("button[data-act=pick]")].map((e) => e.dataset.arg)'), ["atelier"]);
 });

@@ -86,7 +86,7 @@ test("while it works the robot's own map shows; the user can switch", async () =
 
 test("a map that cannot be traced keeps the picture and the buttons", async () => {
   const h = makeHome(), v = h.entry.options.vacuum; // these room numbers are not on the picture
-  v.area_mapping = { atelier: ["0_9"], pantry: ["0_11"] }; v.last_seen_segments = [{ id: "0_9", group: "Ground" }, { id: "0_11", group: "Ground" }];
+  v.area_mapping = { atelier: ["0_9"], pantry: ["0_11"] }; v.last_seen_segments = [{ id: "0_9", group: "Ground" }, { id: "0_11", group: "Ground" }]; h.maps[0].rooms = { 9: "A", 11: "P" };
   await b.open(h, {}); await b.tap("map"); await b.run("new Promise((r) => setTimeout(r, 200))");
   assert.equal(await b.run('card.shadowRoot.querySelectorAll(".mapbox img").length'), 1);
   assert.equal(await b.run('card.shadowRoot.querySelectorAll(".rooms .rm").length'), 2);
