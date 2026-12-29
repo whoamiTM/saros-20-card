@@ -159,6 +159,7 @@ create an automation from it, and choose your robot's **Last clean end** sensor,
 From then on, each clean in History shows its map. The pictures are in Media → My media → saros-20-card, about
 50 KB each. Nothing deletes old ones for you. If a new clean starts within two minutes of the last one, that
 picture is skipped, and so is one when Home Assistant got no new map from the robot. This needs the `/media` folder that Home Assistant OS and Container installs have.
+If you set `media_dirs` in `configuration.yaml`, it needs an entry `local: /media`: the card looks there.
 
 ## Good to know
 
@@ -180,7 +181,7 @@ room's number to another room. The card leaves out rooms whose name changed sinc
 at the top switches between that and your rooms.
 
 **No reset buttons on the wear parts?** Home Assistant turns them off by default. Open the Roborock device,
-find the "Reset … consumable" buttons and enable them. The one for the dock strainer needs Home Assistant 2026.6.
+find the "Reset … consumable" buttons and enable them. The two for the dock need Home Assistant 2026.6.
 
 **A new routine is missing?** Reload the Roborock integration.
 
