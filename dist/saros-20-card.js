@@ -137,8 +137,12 @@ export function resolve(hass, entity) {
   return out;
 }
 
-/** The one item that fits, or undefined: with none or several there is no telling which. */
-const only = (list, fits) => { const x = list.filter(fits); return x.length === 1 ? x[0] : undefined; };
+/** The one item called `name`, or undefined. Being the only item in the list is no proof: the
+ *  others can be disabled or unlisted. It counts only when there is no name to compare. */
+const called = (list, name, nameOf) => {
+  const x = BAD.includes(name) ? list : list.filter((i) => nameOf(i) === name);
+  return x.length === 1 ? x[0] : undefined;
+};
 
 /** The floor the robot has loaded: { flag, rooms } or null when that is not certain. `maps` is
  *  the robot's own list (roborock.get_maps). The list Home Assistant saved when the areas were
@@ -146,14 +150,13 @@ const only = (list, fits) => { const x = list.filter(fits); return x.length === 
  *  room numbers stay unknown (rooms: null). */
 function floorOf(entry, maps, mapName) {
   if (maps) {
-    const m = maps.length === 1 ? maps[0] : only(maps, (x) => (x.name || `Map ${x.flag}`) === mapName);
+    const m = called(maps, mapName, (x) => x.name || `Map ${x.flag}`);
     return !m ? null : { flag: String(m.flag), rooms: new Set(Object.keys(m.rooms || {}).map(Number)) };
   }
   const opt = entry?.options?.vacuum || {}, flagOf = (seg) => String(seg).split("_")[0];
-  const flags = [...new Set(Object.values(opt.area_mapping || {}).flat().map(flagOf))];
-  const named = new Set((opt.last_seen_segments || []).filter((x) => (x.group || `Map ${flagOf(x.id)}`) === mapName).map((x) => flagOf(x.id)));
-  const flag = flags.length === 1 ? flags[0] : only([...named], () => true);
-  return flag === undefined ? null : { flag, rooms: null };
+  const floors = new Map((opt.last_seen_segments || []).map((x) => [`${flagOf(x.id)}|${x.group || `Map ${flagOf(x.id)}`}`, x]));
+  const seg = called([...floors.values()], mapName, (x) => x.group || `Map ${flagOf(x.id)}`);
+  return seg ? { flag: flagOf(seg.id), rooms: null } : null;
 }
 
 /** The rooms that can be cleaned: areas mapped to rooms of the loaded floor. The robot silently
@@ -189,6 +192,7 @@ const ROOM_COLORS = [
 ];
 // drawn over rooms: walls and furniture, path, carpet, robot, dock
 const COVER = [[93, 109, 126], [147, 194, 238], [169, 247, 169], [255, 255, 255], [102, 254, 218]];
+const ROOM_MIN = 40; // cells: 0.1 m², anything smaller is a speck
 const BITE = 20; // cells: half the widest bite to fill
 const PAD = BITE + 1;
 const CELL = 4; // the integration draws one map cell as 4 x 4 pixels
@@ -236,15 +240,21 @@ export function traceRooms(px, width, height, segments, turn = 0) {
   }
   // 4. one clean outline per room
   const rooms = [];
+  let unlisted = false;
   colors.forEach((_, k) => {
     const own = biggest(close(cell, k + 1, w, h), near);
-    if (!own || own.count < 40) return;
+    if (!own || own.count < ROOM_MIN) return;
+    // The robot lists only rooms that were given a name. A colour nobody owns proves that rooms
+    // are missing from the list, so none of its names is certain; a second piece in one colour
+    // is another room with it.
+    if (!owners[k].length) unlisted = true;
+    const several = own.second >= Math.max(ROOM_MIN, own.count / 10);
     for (let i = 0; i < size; i++) if (own.mask[i]) cell[i] = k + 1; // taken: the next room cannot claim it
     const [x, y] = middle(own.mask, w, h);
-    const one = owners[k].length === 1 ? owners[k][0] : {};
+    const one = owners[k].length === 1 && !several ? owners[k][0] : {};
     rooms.push({ n: one.n, area: one.area, mask: own.mask, count: own.count, loop: square(simplify(outline(own.mask, w, h), 3)), x: x + 0.5, y: y + 0.5 });
   });
-  if (!rooms.some((r) => r.area)) return null;
+  if (unlisted || !rooms.some((r) => r.area)) return null;
   // 5. neighbours get different colours, in room order so they stay the same from clean to clean
   rooms.sort((a, b) => (a.n ?? 99) - (b.n ?? 99));
   rooms.forEach((r, i) => {
@@ -283,20 +293,20 @@ function close(cell, v, w, h) {
   const smooth = sweep(sweep(m.slice(), 0), 1);
   return smooth.includes(1) ? smooth : m; // a room narrower than the spikes keeps its shape
 }
-/** The largest connected piece. */
+/** The largest connected piece, and the size of the second largest. */
 function biggest(m, near) {
   const seen = new Uint8Array(m.length);
-  let best = null;
+  let best = null, second = 0;
   for (let s = 0; s < m.length; s++) {
     if (!m[s] || seen[s]) continue;
     const list = [s]; seen[s] = 1;
     for (let q = 0; q < list.length; q++) for (const j of near(list[q])) if (m[j] && !seen[j]) { seen[j] = 1; list.push(j); }
-    if (!best || list.length > best.length) best = list;
+    if (!best || list.length > best.length) { second = best ? best.length : 0; best = list; } else second = Math.max(second, list.length);
   }
   if (!best) return null;
   const mask = new Uint8Array(m.length);
   for (const i of best) mask[i] = 1;
-  return { mask, count: best.length };
+  return { mask, count: best.length, second };
 }
 /** The outer edge of a mask as a loop of corner points; holes (furniture) are dropped. */
 function outline(m, w, h) {
@@ -748,7 +758,8 @@ export class Saros20Card extends Base {
     const registry = !old || old.entities !== hass.entities || old.devices !== hass.devices;
     if (registry || !this._ids) this._ids = resolve(hass, this._config.entity);
     if (registry || old.areas !== hass.areas || this._watch().some((id) => old.states[id] !== hass.states[id])) this._draw();
-    if (this._entry === undefined && this._ids.ok) this._loadRooms();
+    const floor = hass.states[this._ids.selectedMap]?.state;
+    if (this._ids.ok && (this._entry === undefined || floor !== this._floor)) { this._floor = floor; this._loadRooms(); }
   }
   get hass() { return this._hass; }
 
@@ -886,7 +897,7 @@ export class Saros20Card extends Base {
   _rooms() { return this._entry ? roomsFrom(this._hass, this._entry, this._maps, this._s("selectedMap")?.state) : []; }
   _mapUrl() {
     const { maps } = this._ids, now = this._s("selectedMap")?.state;
-    const id = maps.length === 1 ? maps[0] : only(maps, (m) => (this._names?.[m] ?? this._short(m)) === now);
+    const id = called(maps, now, (m) => this._names?.[m] ?? this._short(m));
     const s = id && this._hass.states[id];
     if (!s || s.state === "unavailable" || !s.attributes.entity_picture) return null;
     const url = s.attributes.entity_picture;
@@ -913,7 +924,7 @@ export class Saros20Card extends Base {
     if (url && this._entry === null && !this._roomsError) return undefined; // rooms still loading
     const segs = segmentsFrom(this._entry, this._maps, this._s("selectedMap")?.state);
     if (!url || !segs.some((s) => s.area)) return null;
-    return this._work("plan", `${url}|${this._turn}|${JSON.stringify(segs)}`, url, (img) => {
+    return this._work(`plan ${this._s("selectedMap")?.state}`, `${url}|${this._turn}|${JSON.stringify(segs)}`, url, (img) => {
       const g = pixels(img);
       return traceRooms(g.data, g.width, g.height, segs, this._turn);
     }, null);
@@ -1082,7 +1093,7 @@ export class Saros20Card extends Base {
       // At work the robot's own picture is more use: it shows the robot and its path.
       const live = u.live ?? (st.main === "pause" || st.main === "resume" || st.open);
       const plan = live ? null : this._plan(url);
-      const pic = plan === null ? this._picOf("map", url) : null;
+      const pic = plan === null ? this._picOf(`map ${this._s("selectedMap")?.state}`, url) : null;
       const shown = plan ? this._planView(plan, rooms, picked, roomTab) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? "" : `<div class="note">${i.maps.length > 1 ? "Cannot tell which floor the robot has loaded, so its map is not shown." : "No map from the robot yet."}</div>`;
       swap = url && (plan || live) ? this._btn("live", `<span>${live ? "Show rooms" : "Show robot map"}</span>${svg(18, '<path d="M3 6.5L9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>')}`, { cls: "swap", arg: live ? "" : "1", label: live ? "Show rooms" : "Show robot map" }) : "";
       left = `<div class="mapbox">${shown}</div>`;

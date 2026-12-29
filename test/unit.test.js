@@ -56,13 +56,22 @@ test("a traced room keeps its shape under a path and furniture", () => {
   assert.deepEqual([t.w, t.h], [56, 36]);
   const long = traceRooms(...picture(60, 40, [[C.r1, 5, 5, 55, 11]]), [{ n: 1, area: "a" }]);
   assert.ok(Math.abs(long.rooms[0].x - long.w / 2) < 2, "the label of a long room sits in its middle");
-  assert.deepEqual([90, 270].map((d) => { const q = traceRooms(...pic, [{ n: 1, area: "a" }], d); return [q.w, q.h]; }), [[36, 56], [36, 56]]);
+  assert.deepEqual([90, 270].map((d) => { const q = traceRooms(...pic, [{ n: 1, area: "a" }, { n: 3 }], d); return [q.w, q.h]; }), [[36, 56], [36, 56]]);
 });
 test("rooms 2 and 12 share a colour: with both on the map neither is guessed", () => {
   const pic = picture(60, 40, [[C.r2, 5, 5, 25, 35], [C.r2, 35, 5, 55, 35], [C.r3, 26, 5, 34, 35]]);
   const t = traceRooms(...pic, [{ n: 2, area: "a" }, { n: 12, area: "b" }, { n: 3, area: "c" }]);
   assert.deepEqual(t.rooms.map((r) => r.area).filter(Boolean), ["c"]);
-  assert.equal(traceRooms(...pic, [{ n: 12, area: "b" }]).rooms.find((r) => r.area).area, "b", "alone it is certain");
+  const alone = picture(60, 40, [[C.r2, 5, 5, 25, 35], [C.r3, 26, 5, 34, 35]]);
+  assert.equal(traceRooms(...alone, [{ n: 12, area: "b" }, { n: 3 }]).rooms.find((r) => r.area).area, "b", "alone it is certain");
+});
+test("a room the robot's list leaves out: no shape gets a name it may not have", () => {
+  const segs = [{ n: 2, area: "bath" }, { n: 3, area: "hall" }]; // the picture also has room 12 (colour of 2) or 1
+  const apart = traceRooms(...picture(80, 40, [[C.r2, 5, 5, 20, 20], [C.r3, 21, 5, 34, 35], [C.r2, 36, 5, 75, 35]]), segs);
+  assert.deepEqual(apart.rooms.map((r) => r.area).filter(Boolean), ["hall"], "two pieces in one colour: neither is bath");
+  assert.equal(traceRooms(...picture(80, 40, [[C.r2, 5, 5, 20, 20], [C.r3, 21, 5, 34, 35], [C.r1, 36, 5, 75, 35]]), segs), null, "a colour nobody owns: the list is incomplete, so nothing is certain");
+  const speck = traceRooms(...picture(80, 40, [[C.r2, 5, 5, 20, 35], [C.r3, 21, 5, 34, 35], [C.r2, 40, 5, 43, 8], [C.r1, 50, 5, 54, 9]]), segs);
+  assert.deepEqual(speck.rooms.map((r) => r.area).sort(), ["bath", "hall"], "specks do not count");
 });
 test("nothing to trace is null", () => {
   assert.equal(traceRooms(...picture(20, 20, []), [{ n: 1, area: "a" }]), null);
@@ -71,7 +80,7 @@ test("nothing to trace is null", () => {
 });
 test("room numbers come from the robot's own list of the loaded map", () => {
   const { entry, maps } = makeHome();
-  assert.deepEqual(segmentsFrom(entry, maps, "Ground"), [{ n: 16, area: "atelier" }, { n: 17, area: "pantry" }]);
+  assert.deepEqual(segmentsFrom(entry, maps, "Ground"), [{ n: 3, area: undefined }, { n: 4, area: undefined }, { n: 16, area: "atelier" }, { n: 17, area: "pantry" }]);
   assert.deepEqual(segmentsFrom(entry, maps, "Unknown floor"), []);
   assert.deepEqual(segmentsFrom(entry, null, "Ground"), [], "without that list nothing is traced: the saved one can be out of date");
   // room 12 was added in the app; it shares its colour with room 2, which is all the saved list knows

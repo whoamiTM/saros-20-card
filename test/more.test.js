@@ -130,7 +130,7 @@ test("without the robot's own room list: picture and buttons, no shapes", async 
 });
 
 test("rooms changed in the app are picked up when the map is opened", async () => {
-  await b.open(makeHome(), {}); await b.run("home.maps[0].rooms = { 16: 'A' }; 0"); await b.tap("map"); await wait(250);
+  await b.open(makeHome(), {}); await b.run("home.maps[0].rooms = { 16: 'A', 3: '', 4: '', 1: 'not mapped' }; 0"); await b.tap("map"); await wait(250);
   assert.deepEqual(await b.run('[...card.shadowRoot.querySelectorAll("button[data-act=pick]")].map((e) => e.dataset.arg)'), ["atelier"]);
 });
 
@@ -174,4 +174,23 @@ test("the words never contradict the robot", async () => {
   await all(); await b.tap("gonone"); assert.deepEqual(await sent(), []);
   [home, hint] = await look("docked", "on", "charging"); assert.match(home, /Clean not finished/); assert.equal(hint, "Clean not finished: press start to go on");
   [home, hint] = await look("paused", "on", "paused"); assert.match(home, /Paused/); assert.equal(hint, "Paused: press start to go on");
+});
+
+test("a floor's rooms or picture never stand in for another floor's", async () => {
+  // one floor's map picture is disabled, and the robot is on that floor
+  let h = makeHome(); h.states["select.robbi_karte"].state = "Upstairs"; delete h.entities["image.robbi_og"]; delete h.states["image.robbi_og"];
+  b.seen.length = 0; await b.open(h, {}); await b.tap("map"); await wait(200);
+  assert.deepEqual(b.seen, []); assert.deepEqual(await b.run('[...card.shadowRoot.querySelectorAll("[data-act=pick]")].map((e) => e.dataset.key)'), ["pickattic"]);
+  // the robot's list knows one floor only, and it is not the loaded one
+  h = makeHome(); h.maps.pop(); h.states["select.robbi_karte"].state = "Upstairs"; await b.open(h, {}); await b.tap("map"); await wait(200);
+  assert.equal(await b.run('card.shadowRoot.querySelectorAll("[data-act=pick]").length'), 0);
+  // the saved list, when the robot's cannot be read: only the ground floor was ever mapped
+  h = makeHome(); h.maps = null; delete h.entry.options.vacuum.area_mapping.attic; h.states["select.robbi_karte"].state = "Upstairs"; await b.open(h, {}); await b.tap("map"); await wait(200);
+  assert.equal(await b.run('card.shadowRoot.querySelectorAll("[data-act=pick]").length'), 0);
+});
+
+test("a floor change takes the old map away at once and asks for the rooms again", async () => {
+  await b.open(makeHome(), {}); await b.tap("map"); await wait(250); assert.equal(await b.run('card.shadowRoot.querySelectorAll(".plan").length'), 1);
+  await all(); assert.equal(await b.run('set("select.robbi_karte", "Upstairs"); card.shadowRoot.querySelectorAll(".plan, .mapbox img").length'), 0);
+  assert.ok((await all()).some((c) => c[2]?.service === "get_maps"));
 });
