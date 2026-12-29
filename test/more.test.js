@@ -133,3 +133,33 @@ test("rooms changed in the app are picked up when the map is opened", async () =
   await b.open(makeHome(), {}); await b.run("home.maps[0].rooms = { 16: 'A' }; 0"); await b.tap("map"); await wait(250);
   assert.deepEqual(await b.run('[...card.shadowRoot.querySelectorAll("button[data-act=pick]")].map((e) => e.dataset.arg)'), ["atelier"]);
 });
+
+test("a status Home Assistant cannot place is not 'offline'", async () => {
+  for (const [status, act, call] of [["segment_mopping", "pause", "vacuum.pause"], ["patrol", "pause", "vacuum.pause"], ["back_to_dock_washing_duster", "pause", "vacuum.pause"]]) {
+    const h = makeHome({ vacuum: "unknown", job: "on" }); h.states["sensor.robbi_zustand"].state = status; await b.open(h, {});
+    assert.doesNotMatch(await b.text(), /offline/i); assert.match((await b.text()).toLowerCase(), new RegExp(status.replaceAll("_", " ")));
+    await all(); await b.tap("hold" + act); assert.deepEqual((await sent()).map((c) => c[0]), [call]);
+    await b.tap("dock"); assert.deepEqual((await sent()).map((c) => c[0]), ["vacuum.return_to_base"]);
+  }
+  // nothing known at all: no start is offered, but it can still be sent home, and its errors still show
+  const h = makeHome({ vacuum: "unknown" }); h.states["sensor.robbi_zustand"].state = "locked"; h.states["sensor.robbi_fehler"].state = "wheel_stuck"; await b.open(h, {});
+  assert.match(await b.text(), /Wheel stuck/); await all(); await b.tap("full"); assert.deepEqual(await sent(), []); await b.tap("dock"); assert.equal((await sent()).length, 1);
+  await b.open(makeHome({ vacuum: "unavailable" }), {}); assert.match(await b.text(), /offline/);
+});
+
+test("without a readable job sensor a start does not claim to be a full clean", async () => {
+  for (const change of [(h) => { delete h.entities["binary_sensor.robbi_reinigung"]; delete h.states["binary_sensor.robbi_reinigung"]; }, (h) => { h.states["binary_sensor.robbi_reinigung"].state = "unknown"; }]) {
+    const h = makeHome(); change(h); await b.open(h, {}); await b.tap("full");
+    assert.match(await b.text(), /Start sent/); assert.doesNotMatch(await b.text(), /Full clean sent/);
+  }
+});
+
+test("no floor and no map picture unless exactly one fits", async () => {
+  const look = async (change) => { const h = makeHome(); change(h); b.seen.length = 0; await b.open(h, {}); await b.tap("map"); await wait(200);
+    return [b.seen.length, await b.run('card.shadowRoot.querySelectorAll("[data-act=pick]").length'), /which floor/.test(await b.text())]; };
+  assert.deepEqual(await look((h) => { h.maps[1].name = "Ground"; h.names["image.robbi_og"] = "Ground"; }), [0, 0, true], "two floors with one name");
+  assert.deepEqual(await look((h) => { h.maps = null; h.entry.options.vacuum.last_seen_segments[2].group = "Ground"; h.names["image.robbi_og"] = "Ground"; }), [0, 0, true], "the same from the saved list");
+  assert.deepEqual(await look((h) => { delete h.entities["select.robbi_karte"]; delete h.states["select.robbi_karte"]; }), [0, 0, true], "the floor sensor is disabled");
+  const one = await look((h) => { delete h.entities["select.robbi_karte"]; delete h.states["select.robbi_karte"]; h.maps.pop(); delete h.entities["image.robbi_og"]; delete h.states["image.robbi_og"]; });
+  assert.ok(one[0] > 0 && one[1] > 0 && !one[2], "one floor needs no name");
+});

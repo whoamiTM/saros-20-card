@@ -107,20 +107,23 @@ export function resolve(hass, entity) {
   return out;
 }
 
+/** The one item that fits, or undefined: with none or several there is no telling which. */
+const only = (list, fits) => { const x = list.filter(fits); return x.length === 1 ? x[0] : undefined; };
+
 /** The floor the robot has loaded: { flag, rooms } or null when that is not certain. `maps` is
  *  the robot's own list (roborock.get_maps). The list Home Assistant saved when the areas were
  *  mapped can be out of date: it only serves when the robot's own cannot be read, and then the
  *  room numbers stay unknown (rooms: null). */
 function floorOf(entry, maps, mapName) {
   if (maps) {
-    const m = maps.find((x) => (x.name || `Map ${x.flag}`) === mapName) || (maps.length === 1 ? maps[0] : null);
-    return m && { flag: String(m.flag), rooms: new Set(Object.keys(m.rooms || {}).map(Number)) };
+    const m = maps.length === 1 ? maps[0] : only(maps, (x) => (x.name || `Map ${x.flag}`) === mapName);
+    return !m ? null : { flag: String(m.flag), rooms: new Set(Object.keys(m.rooms || {}).map(Number)) };
   }
   const opt = entry?.options?.vacuum || {}, flagOf = (seg) => String(seg).split("_")[0];
-  const named = (opt.last_seen_segments || []).find((x) => (x.group || `Map ${flagOf(x.id)}`) === mapName);
-  if (named) return { flag: flagOf(named.id), rooms: null };
-  const flags = new Set(Object.values(opt.area_mapping || {}).flat().map(flagOf));
-  return flags.size === 1 ? { flag: [...flags][0], rooms: null } : null;
+  const flags = [...new Set(Object.values(opt.area_mapping || {}).flat().map(flagOf))];
+  const named = new Set((opt.last_seen_segments || []).filter((x) => (x.group || `Map ${flagOf(x.id)}`) === mapName).map((x) => flagOf(x.id)));
+  const flag = flags.length === 1 ? flags[0] : only([...named], () => true);
+  return flag === undefined ? null : { flag, rooms: null };
 }
 
 /** The rooms that can be cleaned: areas mapped to rooms of the loaded floor. The robot silently
@@ -801,19 +804,26 @@ export class Saros20Card extends Base {
 
   _state() {
     const s = this._hass.states[this._ids.vacuum];
-    const on = this._s("job")?.state === "on"; // Roborock: a job is not complete yet
-    const v = s?.state;
-    const offline = BAD.includes(v);
+    const job = this._s("job")?.state, on = job === "on"; // Roborock: a job is not complete yet
+    const offline = !s || s.state === "unavailable";
+    // Home Assistant has no vacuum state for some statuses (a patrol, most of the mopping ones)
+    // and then says unknown: the robot is there, and its status sensor tells what it does.
+    let v = s?.state;
+    if (v === "unknown") {
+      const st = this._s("status")?.state;
+      v = CLEANING.includes(st) || ["patrol", "mapping", "going_to_target"].includes(st) ? "cleaning"
+        : ["returning_home", "docking", "going_to_wash_the_mop", "back_to_dock_washing_duster"].includes(st) ? "returning" : "unknown";
+    }
     const busy = v === "cleaning" || v === "returning";
     // The robot turns its own pause into idle after 10 minutes, and washes its mop or
     // recharges "docked" in the middle of a job; an error leaves the job open too. Start then
     // continues that same job.
     const held = !busy && (v === "paused" || (on && ["idle", "docked", "error"].includes(v)));
-    const act = offline ? "none" : busy ? "pause" : held ? "resume" : "start";
+    const act = offline || (v === "unknown" && !held) ? "none" : busy ? "pause" : held ? "resume" : "start";
     // Home Assistant can take half a minute to see a command take effect: until it does, or
     // a minute has passed, do not offer the same command again.
     if (this._sent && (this._sent.act !== act || Date.now() > this._sent.until)) this._sent = null;
-    return { v, on, busy, held, offline, act, waiting: !!this._sent };
+    return { v, on, busy, held, offline, act, sure: job === "on" || job === "off", waiting: !!this._sent };
   }
 
   _text(st, value) {
@@ -847,7 +857,7 @@ export class Saros20Card extends Base {
   _rooms() { return this._entry ? roomsFrom(this._hass, this._entry, this._maps, this._s("selectedMap")?.state) : []; }
   _mapUrl() {
     const { maps } = this._ids, now = this._s("selectedMap")?.state;
-    const id = maps.find((m) => (this._names?.[m] ?? this._short(m)) === now) || (maps.length === 1 || !now ? maps[0] : undefined);
+    const id = maps.length === 1 ? maps[0] : only(maps, (m) => (this._names?.[m] ?? this._short(m)) === now);
     const s = id && this._hass.states[id];
     if (!s || s.state === "unavailable" || !s.attributes.entity_picture) return null;
     const url = s.attributes.entity_picture;
@@ -923,7 +933,7 @@ export class Saros20Card extends Base {
   _statusLine() {
     const b = num(this._hass.states[this._ids.battery]);
     const h = b === null ? 0 : Math.max(1, Math.round((16 * Math.min(100, b)) / 100));
-    return `<svg width="20" height="26" viewBox="0 0 20 26" aria-hidden="true"><rect x="2" y="4" width="16" height="20" rx="3" fill="none" stroke="#fff" stroke-width="2"/><rect x="7" y="1" width="6" height="3" rx="1" fill="#fff"/><rect x="5" y="${22 - h}" width="10" height="${h}" rx="1" fill="#fff"/></svg><span>${b === null ? "" : `${Math.round(b)}%&ensp;`}${esc(this._text(this._s("vacuum")) || "Offline")}</span>`;
+    return `<svg width="20" height="26" viewBox="0 0 20 26" aria-hidden="true"><rect x="2" y="4" width="16" height="20" rx="3" fill="none" stroke="#fff" stroke-width="2"/><rect x="7" y="1" width="6" height="3" rx="1" fill="#fff"/><rect x="5" y="${22 - h}" width="10" height="${h}" rx="1" fill="#fff"/></svg><span>${b === null ? "" : `${Math.round(b)}%&ensp;`}${esc((this._s("vacuum")?.state === "unknown" && this._live("status") ? this._text(this._live("status")) : this._text(this._s("vacuum"))) || "Offline")}</span>`;
   }
 
   _alerts() {
@@ -1063,10 +1073,10 @@ export class Saros20Card extends Base {
       panel = panel && `<div class="panel scroll" data-keep="panel">${this._btn("panel", svg(18, '<path d="M6 6l12 12M18 6L6 18"/>'), { cls: "px", arg: "close", label: "Close settings" })}${panel}</div>`;
     }
     const start = st.act === "start";
-    const ready = !st.offline && !st.waiting && (!start || u.tab === "Full" || (roomTab && n > 0));
+    const ready = st.act !== "none" && !st.waiting && (!start || u.tab === "Full" || (roomTab && n > 0));
     const count = `${n} ${n === 1 ? "room" : "rooms"}`;
-    const label = st.offline ? "Offline" : st.waiting ? { start: "Starting…", pause: "Pausing…", resume: "Resuming…" }[st.act] : st.busy ? "Pause" : st.held ? "Resume" : roomTab ? (n ? `Clean ${count}` : "Pick rooms") : u.tab === "Full" ? "Clean all" : "Pick a routine";
-    const hint = st.offline || st.waiting ? label : st.busy ? "The robot is working" : st.held ? "Paused: press start to go on" : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap rooms to pick them" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
+    const label = st.act === "none" ? (st.offline ? "Offline" : "Not ready") : st.waiting ? { start: "Starting…", pause: "Pausing…", resume: "Resuming…" }[st.act] : st.busy ? "Pause" : st.held ? "Resume" : roomTab ? (n ? `Clean ${count}` : "Pick rooms") : u.tab === "Full" ? "Clean all" : "Pick a routine";
+    const hint = st.act === "none" || st.waiting ? label : st.busy ? "The robot is working" : st.held ? "Paused: press start to go on" : roomTab ? (n ? `${label}: press start` : rooms.length ? "Tap rooms to pick them" : "") : u.tab === "Full" ? "Cleans every room" : "Tap a routine to start it";
     return `<div class="app"><div class="map"><div class="mh">${this._btn("home", ICON.back, { cls: "icon", label: "Back" })}<div><div class="mt">${esc(this._title())}</div><div class="ms">${this._statusLine().replace(/<svg.*<\/svg>/, "")}</div></div><div class="hint">${esc(hint)}</div>${swap}</div>`
       + `<div class="mb"><div class="ml">${left}</div><div class="mr">${panel}<div class="tray"><div class="tabs" role="tablist">${tabs.map((t) => this._btn("tab", t, { cls: "tab", arg: t, attrs: `role="tab" aria-selected="${t === u.tab}"` })).join("")}</div>`
       + `<div class="ctr">${this._btn("panel", ICON.mode + esc(mode ? this._text(mode) : "Settings"), { cls: "side", attrs: `aria-expanded="${u.panel}"` })}`
@@ -1183,6 +1193,8 @@ export class Saros20Card extends Base {
     const vac = (service, data, sent, act) => this._call("vacuum", service, i.vacuum, data, sent, act);
     const go = (screen) => { u.screen = screen; u.live = null; u.msg = ""; u.panel = false; u.open = null; };
     const st = this._state();
+    // Start goes on with an open job if there is one: only the job sensor can rule that out
+    const whole = st.sure ? "Full clean sent" : "Start sent: it goes on with an open clean, or cleans everything";
     switch (act) {
       case "home": go("home"); break;
       case "map": go("map"); this._loadRooms(); break;
@@ -1213,12 +1225,12 @@ export class Saros20Card extends Base {
         return;
       }
       // These do only what the button showed: if the robot moved on since, just redraw.
-      case "full": if (st.act === "start") { vac("start", {}, "Full clean sent", "start"); return; } break;
+      case "full": if (st.act === "start") { vac("start", {}, whole, "start"); return; } break;
       case "hold": case "go": {
         if (st.act !== arg) break;
         if (arg === "pause") { vac("pause", {}, "", arg); return; }
         if (arg === "resume") { vac("start", {}, "", arg); return; }
-        if (u.tab === "Full") { vac("start", {}, "Full clean sent", "start"); return; }
+        if (u.tab === "Full") { vac("start", {}, whole, "start"); return; }
         const ok = this._rooms().map((r) => r.id), areas = u.sel.filter((id) => ok.includes(id));
         if (u.tab === "Room" && areas.length) { vac("clean_area", { cleaning_area_id: areas }, `Sent: ${areas.length} ${areas.length === 1 ? "room" : "rooms"}`, "start"); return; }
         break;
