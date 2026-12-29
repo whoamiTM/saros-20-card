@@ -193,6 +193,9 @@ sensors, you see less. A clean started from the Roborock app shows as "Clean", b
 told which routine the app started. Pressing Dock in the middle of a clean can show it as finished. A
 routine that failed to start can lend its name to a clean you start within the next two minutes.
 
+**Language:** the card's own buttons and messages are in English. States, options and dates follow Home Assistant's
+language.
+
 **Not in the card:** zones, the camera, map editing, schedules and the number of passes. Use the Roborock app for those.
 
 ## Development
