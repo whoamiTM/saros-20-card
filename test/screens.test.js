@@ -142,6 +142,27 @@ test("no room buttons under the robot's own map while it works, except for rooms
   await b.open(none, {}); await b.tap("map"); await wait(); assert.equal((await names()).length, 2, "a map that cannot be traced keeps its buttons");
 });
 
+test("at work the rooms are traced once, not for every new picture", async () => {
+  const wait = () => b.run("new Promise((r) => setTimeout(r, 250))"), buttons = () => b.run('card.shadowRoot.querySelectorAll(".rooms .rm").length');
+  const next = async (n) => { for (let k = 0; k < n; k++) { await b.run(`set("image.robbi_eg", "2030-03-04T10:00:0${k}+00:00")`); await wait(); } };
+  // every picture is read once to cut its empty margins; a trace would read it a second time
+  const count = async (home) => {
+    await b.open(home, {}); await b.run('window.reads = 0; { const p = CanvasRenderingContext2D.prototype, was = p.getImageData; p.getImageData = function (...a) { window.reads++; return was.apply(this, a); }; }');
+    await b.tap("map"); await wait(); const first = await b.run("reads"); await next(5); return [first, await b.run("reads") - first];
+  };
+  const work = () => makeHome({ vacuum: "cleaning", job: "on" });
+  assert.deepEqual(await count(work()), [2, 5], "a map that can be traced"); assert.equal(await buttons(), 0);
+  const none = work(), n = none.entry.options.vacuum;
+  n.area_mapping = { atelier: ["0_9"], pantry: ["0_11"] }; n.last_seen_segments = [{ id: "0_9", group: "Ground" }, { id: "0_11", group: "Ground" }]; none.maps[0].rooms = { 9: "A", 11: "P" };
+  assert.deepEqual(await count(none), [2, 5], "a map that cannot"); assert.equal(await buttons(), 2);
+  const late = work(); late.states["image.robbi_eg"].attributes.entity_picture = "/missing.png"; // the first picture fails, the next one is there
+  await b.open(late, {}); await b.tap("map"); await wait(); assert.equal(await buttons(), 2);
+  await b.run('{ const h = card.hass, i = h.states["image.robbi_eg"]; card.hass = { ...h, states: { ...h.states, "image.robbi_eg": { ...i, attributes: { ...i.attributes, entity_picture: "/map.svg" } } } }; }'); await wait();
+  assert.equal(await buttons(), 0, "a failed picture is not the last word");
+  await b.open(work(), {}); await b.tap("map"); await wait(); await b.run('set("image.robbi_eg", "unavailable")'); await wait();
+  assert.equal(await buttons(), 2, "no picture at all: there is no Show rooms, so the buttons stay");
+});
+
 test("a map that cannot be traced keeps the picture and the buttons", async () => {
   const h = makeHome(), v = h.entry.options.vacuum; // these room numbers are not on the picture
   v.area_mapping = { atelier: ["0_9"], pantry: ["0_11"] }; v.last_seen_segments = [{ id: "0_9", group: "Ground" }, { id: "0_11", group: "Ground" }]; h.maps[0].rooms = { 9: "A", 11: "P" };

@@ -1045,7 +1045,7 @@ export class Saros20Card extends Base {
       const done = (v) => { job.value = v; if (this._made?.[slot] === job) this._draw(); };
       const img = new Image();
       img.onerror = () => done(null);
-      img.onload = () => { try { done(make(img)); } catch (e) { done(fallback); } };
+      img.onload = () => { job.read = true; try { done(make(img)); } catch (e) { done(fallback); } };
       img.src = url;
     }
     return this._made[slot].value;
@@ -1063,8 +1063,11 @@ export class Saros20Card extends Base {
     }, null);
   }
 
-  /** The last traced rooms, traced now only if there are none: at work the picture changes all the time. */
-  _planOnce(url) { return this._made?.[`plan ${this._s("selectedMap")?.state}`]?.value || this._plan(url); }
+  /** The last answer of _plan, asked now only if there is none (a picture that did not load is no answer): at work the picture changes all the time. */
+  _planOnce(url) {
+    const last = this._made?.[`plan ${this._s("selectedMap")?.state}`];
+    return last?.value || last?.read ? last.value : this._plan(url);
+  }
 
   /* ---- drawing ---- */
 
@@ -1246,7 +1249,7 @@ export class Saros20Card extends Base {
       swap = url && (plan || live) ? this._btn("live", `<span>${live ? "Show rooms" : "Show robot map"}</span>${svg(18, '<path d="M3 6.5L9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>')}`, { cls: "swap", arg: live ? "" : "1", label: live ? "Show rooms" : "Show robot map" }) : "";
       left = `<div class="mapbox">${shown}</div>`;
       // rooms that have no shape to tap, or no space for their name, get a button. At work the shapes are one tap away (Show rooms).
-      const drawn = live && busy ? this._planOnce(url) : plan;
+      const drawn = url && live && busy ? this._planOnce(url) : plan;
       const chips = drawn === undefined ? [] : rooms.filter((r) => !drawn?.rooms.some((x) => x.area === r.id) || names?.get(r.id)?.lines.length === 0);
       if (roomTab && chips.length) left += `<div class="rooms scroll" data-keep="rooms">${chips.map((r) => this._btn("pick", esc(r.name), { cls: "rm", arg: r.id, attrs: `aria-pressed="${picked.includes(r.id)}"` })).join("")}</div>`;
       const floor = roomTab && floorOf(this._maps, this._s("selectedMap")?.state), changed = floor ? matched(this._entry, floor).changed.length : 0;
