@@ -126,14 +126,21 @@ have not been tested. If you try one, please open an issue and say how it went.
 
 [![Open this repository in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=whoamiTM&repository=saros-20-card&category=plugin)
 
-Use the button, or go to Settings → Marketplace → Add from link and enter `whoamiTM/saros-20-card`. Adding by link
-asks you to connect a GitHub account once. On the page of the card, select **Install**, and **Install** again to confirm.
+Go to Settings → Marketplace and search for **Saros 20 Card**, or use the button. On the page of the card, select
+**Install**, and **Install** again to confirm.
 If you manage dashboard resources in YAML, add the resource that the dialog shows.
 
 **Older versions, with HACS**
 
-HACS → ⋮ → Custom repositories: add `https://github.com/whoamiTM/saros-20-card`
-with type **Dashboard**, then download it.
+Open HACS, search for **Saros 20 Card**, then download it.
+
+**If search does not find it**
+
+- Marketplace: Settings → Marketplace → Add from link, and enter `whoamiTM/saros-20-card`. This asks you to connect a
+  GitHub account once.
+- HACS: ⋮ → Custom repositories, and add `https://github.com/whoamiTM/saros-20-card` with type **Dashboard**.
+
+**After installing**
 
 Reload your browser. Then edit a dashboard, choose **Add card**, and search for **Saros 20 Card**.
 
