@@ -119,6 +119,29 @@ test("while it works the robot's own map shows; the user can switch", async () =
   assert.equal(await plans(), 0); await b.tap("live"); assert.equal(await plans(), 1); await b.tap("live1"); assert.equal(await plans(), 0);
 });
 
+test("no room buttons under the robot's own map while it works, except for rooms without a shape", async () => {
+  const wait = () => b.run("new Promise((r) => setTimeout(r, 250))");
+  const names = () => b.run('[...card.shadowRoot.querySelectorAll(".rooms .rm")].map((e) => e.textContent)');
+  const pictures = () => b.run('card.shadowRoot.querySelectorAll(".mapbox img").length');
+  for (const [w, h] of [[1280, 850], [390, 844]]) {
+    await b.size(w, h);
+    for (const vacuum of ["cleaning", "paused"]) {
+      await b.open(makeHome({ vacuum, job: "on" }), {}); await b.tap("map"); await wait();
+      assert.deepEqual([await pictures(), await names()], [1, []], vacuum);
+      await b.tap("live"); await b.tap("live1"); await wait(); assert.deepEqual([await pictures(), await names()], [1, []], `${vacuum}, switched back`);
+    }
+    await b.open(makeHome(), {}); await b.tap("map"); await b.tap("live1"); await wait();
+    assert.deepEqual([await pictures(), (await names()).length], [1, 2], "docked: rooms can still be picked beside the robot's picture");
+  }
+  await b.size(1280, 850);
+  const some = makeHome({ vacuum: "cleaning", job: "on" }), v = some.entry.options.vacuum; // a third room, whose number is not on the picture
+  v.area_mapping.attic = ["0_9"]; v.last_seen_segments.push({ id: "0_9", name: "T", group: "Ground" }); some.maps[0].rooms[9] = "T";
+  await b.open(some, {}); await b.tap("map"); await wait(); assert.deepEqual(await names(), ["Attic"], "only the room without a shape");
+  const none = makeHome({ vacuum: "cleaning", job: "on" }), n = none.entry.options.vacuum; // no room can be traced
+  n.area_mapping = { atelier: ["0_9"], pantry: ["0_11"] }; n.last_seen_segments = [{ id: "0_9", group: "Ground" }, { id: "0_11", group: "Ground" }]; none.maps[0].rooms = { 9: "A", 11: "P" };
+  await b.open(none, {}); await b.tap("map"); await wait(); assert.equal((await names()).length, 2, "a map that cannot be traced keeps its buttons");
+});
+
 test("a map that cannot be traced keeps the picture and the buttons", async () => {
   const h = makeHome(), v = h.entry.options.vacuum; // these room numbers are not on the picture
   v.area_mapping = { atelier: ["0_9"], pantry: ["0_11"] }; v.last_seen_segments = [{ id: "0_9", group: "Ground" }, { id: "0_11", group: "Ground" }]; h.maps[0].rooms = { 9: "A", 11: "P" };

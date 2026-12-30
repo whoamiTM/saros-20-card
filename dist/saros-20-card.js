@@ -1063,6 +1063,9 @@ export class Saros20Card extends Base {
     }, null);
   }
 
+  /** The last traced rooms, traced now only if there are none: at work the picture changes all the time. */
+  _planOnce(url) { return this._made?.[`plan ${this._s("selectedMap")?.state}`]?.value || this._plan(url); }
+
   /* ---- drawing ---- */
 
   _fit() {
@@ -1235,15 +1238,16 @@ export class Saros20Card extends Base {
     else {
       const url = this._mapUrl();
       // At work the robot's own picture is more use: it shows the robot and its path.
-      const live = u.live ?? (st.main === "pause" || st.main === "resume" || st.open);
+      const busy = st.main === "pause" || st.main === "resume" || st.open, live = u.live ?? busy;
       const plan = live ? null : this._plan(url);
       const pic = plan === null ? this._picOf(`map ${this._s("selectedMap")?.state}`, url) : null;
       const names = plan && this._narrow ? this._labelsFor(plan, rooms) : null;
       const shown = plan ? this._planView(plan, rooms, picked, roomTab, names) : pic ? `<img src="${esc(pic)}" alt="Map of your home">` : url ? (pic === null && plan === null ? '<div class="note">The robot\'s map could not be loaded.</div>' : "") : `<div class="note">${this._noMap()}</div>`;
       swap = url && (plan || live) ? this._btn("live", `<span>${live ? "Show rooms" : "Show robot map"}</span>${svg(18, '<path d="M3 6.5L9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>')}`, { cls: "swap", arg: live ? "" : "1", label: live ? "Show rooms" : "Show robot map" }) : "";
       left = `<div class="mapbox">${shown}</div>`;
-      // rooms that have no shape to tap, or no space for their name, get a button
-      const chips = plan === undefined ? [] : rooms.filter((r) => !plan?.rooms.some((x) => x.area === r.id) || names?.get(r.id)?.lines.length === 0);
+      // rooms that have no shape to tap, or no space for their name, get a button. At work the shapes are one tap away (Show rooms).
+      const drawn = live && busy ? this._planOnce(url) : plan;
+      const chips = drawn === undefined ? [] : rooms.filter((r) => !drawn?.rooms.some((x) => x.area === r.id) || names?.get(r.id)?.lines.length === 0);
       if (roomTab && chips.length) left += `<div class="rooms scroll" data-keep="rooms">${chips.map((r) => this._btn("pick", esc(r.name), { cls: "rm", arg: r.id, attrs: `aria-pressed="${picked.includes(r.id)}"` })).join("")}</div>`;
       const floor = roomTab && floorOf(this._maps, this._s("selectedMap")?.state), changed = floor ? matched(this._entry, floor).changed.length : 0;
       if (changed) left += `<div class="note">${changed} ${changed === 1 ? "room" : "rooms"} changed in the Roborock app since you matched them, and may be another room now. Open the vacuum, then its settings, and do <b>Map vacuum segments to areas</b> again. ${this._btn("more", "Open the vacuum", { arg: i.vacuum })} ${this._btn("reload", "Check again")}</div>`;

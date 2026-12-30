@@ -190,7 +190,7 @@ then do **Map vacuum segments to areas** again. The robot can give a
 room's number to another room. The card leaves out rooms whose name changed since you matched them, and says so.
 
 **Where is the robot?** While it works, the map screen shows the robot's own picture with its path. The button
-at the top switches between that and your rooms.
+at the top switches between that and your rooms, to tap them.
 
 **No reset buttons on the wear parts?** Home Assistant turns them off by default. Open the Roborock device,
 find the "Reset … consumable" buttons and enable them. The two for the dock need Home Assistant 2026.6.
