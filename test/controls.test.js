@@ -113,6 +113,16 @@ test("mouse drag: what is a drag, what is a press, and how one ends", async () =
   await b.size(1280, 850);
 });
 
+test("a tile clicked with the mouse keeps the focus: Tab goes on to the next tile", async () => {
+  await b.size(1280, 850, false); await b.open(makeHome(), {}); await sent();
+  const [x, y, ...ids] = await b.run('(() => { const t = [...card.shadowRoot.querySelectorAll(".row .tile")], q = t[1].getBoundingClientRect(); return [q.x + 40, q.y + q.height / 2, t[1].dataset.key, t[2].dataset.key]; })()');
+  await b.mouse("mousePressed", x, y, 1); await b.mouse("mouseReleased", x, y, 0); await new Promise((r) => setTimeout(r, 120));
+  await b.run('ran()'); // the robot did it: the row is drawn anew
+  await b.space(true); await b.space();
+  assert.deepEqual((await sent()).map((c) => "routine" + c[1]), ids);
+  await b.size(1280, 850);
+});
+
 test("mouse drag: no way round it to a clean", async () => {
   await b.size(1280, 850, false);
   const start = async () => {

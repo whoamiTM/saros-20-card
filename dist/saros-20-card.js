@@ -830,9 +830,8 @@ export class Saros20Card extends Base {
     // button sends its own mousedown, and a finger sends no mouse moves. Only the next press replaces a drag, so
     // nothing in between can turn its click back into a press.
     this._root.addEventListener("mousedown", (ev) => {
-      const row = ev.target.closest?.(".row");
-      if (row) { ev.preventDefault(); row.focus({ preventScroll: true }); } // focus goes to the row, no button: a later Space presses nothing
       if (ev.button !== 0) return;
+      const row = ev.target.closest?.(".row");
       this._drag = row ? { x: ev.clientX, left: row.scrollLeft, held: true, moved: false } : null;
     });
     this._move = (ev) => {
@@ -842,7 +841,9 @@ export class Saros20Card extends Base {
       if (!d.held && !up) return;
       if (Math.abs(ev.clientX - d.x) > 5) d.moved = true;
       const row = d.moved && this._root.querySelector(".row"); // a redraw may have replaced it
-      if (row) row.scrollLeft = d.left + (d.x - ev.clientX) * row.offsetWidth / row.getBoundingClientRect().width; // the card may be scaled
+      if (!row) return;
+      row.focus({ preventScroll: true }); // the row is no button: a Space after the drag presses nothing
+      row.scrollLeft = d.left + (d.x - ev.clientX) * row.offsetWidth / row.getBoundingClientRect().width; // the card may be scaled
     };
     this._widths = new Map();
     this._fonts = () => { this._widths.clear(); this._spots = null; if (this._narrow && this._ui.screen === "map") this._draw(); }; // names were measured in the font before

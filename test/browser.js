@@ -86,9 +86,9 @@ export async function launch({ files = {}, args = [] } = {}) {
     await mouse("mouseReleased", ...to, 0);
     await new Promise((ok) => setTimeout(ok, 120));
   };
-  const space = async () => {
-    const k = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
-    await send("Input.dispatchKeyEvent", { type: "keyDown", text: " ", ...k }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
+  const space = async (tab) => {
+    const k = tab ? { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 } : { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+    await send("Input.dispatchKeyEvent", { type: tab ? "rawKeyDown" : "keyDown", ...(tab ? {} : { text: " " }), ...k }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
     await new Promise((ok) => setTimeout(ok, 120));
   };
   const text = () => run('card.shadowRoot.getElementById("ui").innerText');
