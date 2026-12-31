@@ -648,7 +648,7 @@ button[aria-disabled=true] { cursor: default; } .ctl [aria-disabled=true], .tile
 .stat { display: flex; align-items: center; gap: 10px; font-size: 22px; margin-top: 10px; }
 .enter { height: 78px; padding: 0 34px; border-radius: 39px; background: #1b8cf5; font-size: 26px; font-weight: 500; display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 .row { flex-shrink: 0; display: flex; gap: 16px; overflow-x: auto; margin-top: 18px; padding-bottom: 4px; scrollbar-width: none; }
-.row::-webkit-scrollbar { display: none; }
+.row::-webkit-scrollbar { display: none; } .row:focus { outline: none; }
 .tile { flex: 0 0 220px; height: 160px; border-radius: 28px; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; }
 .tile.n { flex-basis: 170px; }
 .tile .top { display: flex; justify-content: space-between; align-items: center; width: 100%; height: 50px; }
@@ -830,9 +830,9 @@ export class Saros20Card extends Base {
     // button sends its own mousedown, and a finger sends no mouse moves. Only the next press replaces a drag, so
     // nothing in between can turn its click back into a press.
     this._root.addEventListener("mousedown", (ev) => {
-      if (ev.button !== 0) return;
       const row = ev.target.closest?.(".row");
-      if (row) ev.preventDefault(); // the mouse leaves no tile focused, for a later Space to press
+      if (row) { ev.preventDefault(); row.focus({ preventScroll: true }); } // focus goes to the row, no button: a later Space presses nothing
+      if (ev.button !== 0) return;
       this._drag = row ? { x: ev.clientX, left: row.scrollLeft, held: true, moved: false } : null;
     });
     this._move = (ev) => {
@@ -1227,7 +1227,7 @@ export class Saros20Card extends Base {
       + this._btn("dock", `${ICON.dock}Dock`, { off: st.kind === "offline" })
       + `</div></div><div class="rc">${this._btn("history", ICON.clock + pill + ICON.chev, { cls: "pill", label: "Cleaning history" })}`
       + `<div class="head"><div><div class="title">${esc(this._title())}</div><div class="stat">${this._statusLine()}</div></div>${this._btn("map", `Enter${ICON.chev}`, { cls: "enter" })}</div>`
-      + `<div class="row" data-keep="row">${this._btn("full", `${top(ICON.play)}<span class="nm">Clean</span>`, { cls: "card tile n mid", off: st.waiting || st.main !== "start" })}`
+      + `<div class="row" data-keep="row" tabindex="-1">${this._btn("full", `${top(ICON.play)}<span class="nm">Clean</span>`, { cls: "card tile n mid", off: st.waiting || st.main !== "start" })}`
       + this._routines().map((id, n) => this._routineTile(id, n)).join("")
       + this._btn("rooms", `${top(ICON.menu)}<span class="nm">More</span>`, { cls: "card tile n mid" }) + "</div>"
       + `<div class="card info" role="status">${icon}<span>${info}</span></div>`

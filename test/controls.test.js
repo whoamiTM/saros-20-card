@@ -159,6 +159,21 @@ test("mouse drag: no way round it to a clean", async () => {
   await b.run('card.shadowRoot.querySelector(".row .tile").focus()'); await b.space(); // but a tile reached with Tab is pressed
   assert.deepEqual(await sent(), [["vacuum.start", "vacuum.robbi", {}]]);
 
+  assert.equal(await b.run('card.shadowRoot.querySelector(".row").getAttribute("tabindex")'), "-1", "not every browser focuses a scrolling row without it");
+  const later = {}; // what had the focus before the drag, and the calls a Space after it sends
+  for (const [name, focus] of [
+    ["a tile reached with Tab", () => b.run('card.shadowRoot.querySelector(".row .tile").focus()')],
+    ["a button of the page around the card", () => b.run('(() => { const o = document.createElement("button"); o.onclick = () => calls.push(["outside"]); document.body.append(o); o.focus(); })()')],
+    ["Dock, clicked", async () => { const d = await b.run('(() => { const q = [...card.shadowRoot.querySelectorAll("[data-key]")].find((e) => e.dataset.key === "dock").getBoundingClientRect(); return [q.right - 15, q.y + q.height / 2]; })()'); await b.drag(d, d); assert.equal((await sent()).length, 1); await b.run("ran()"); }],
+  ]) {
+    [x, y] = await start(); await focus();
+    await b.drag([x, y], [x - 40, y]); await b.space(); later[name] = await sent();
+  }
+  [x, y] = await start(); // the right button on a tile in the middle of a drag
+  await b.mouse("mousePressed", x, y, 1); await b.mouse("mouseMoved", x - 40, y, 1); await b.mouse("mousePressed", x - 40, y, 3, "right");
+  await b.mouse("mouseReleased", x - 40, y, 1, "right"); await b.mouse("mouseReleased", x - 40, y, 0); await b.space(); later["a right press"] = await sent();
+  assert.deepEqual(later, { "a tile reached with Tab": [], "a button of the page around the card": [], "Dock, clicked": [], "a right press": [] });
+
   [x, y] = await start();
   await b.drag([x, y], [x, y]); // and after all that a plain click works
   assert.equal((await sent()).length, 1);
