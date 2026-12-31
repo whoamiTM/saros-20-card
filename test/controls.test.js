@@ -68,7 +68,8 @@ for (const [name, w, h] of [["wide", 1280, 850], ["phone width", 390, 844]]) {
     assert.equal(await row(), 0, "and back"); assert.deepEqual(await sent(), []);
     await b.drag([x, y], [x - 60, y - 300]); // lets go outside the row
     assert.equal(await row(), 60); assert.deepEqual(await sent(), []);
-    await b.run('set("sensor.robbi_zustand", "charging")');
+    await b.run('card.shadowRoot.querySelector(".row").old = true; set("vacuum.robbi", "cleaning"); set("vacuum.robbi", "docked"); set("sensor.robbi_akku", "41")');
+    assert.equal(await b.run('!card.shadowRoot.querySelector(".row").old'), true, "it was drawn again");
     assert.equal(await row(), 60, "a redraw keeps the place");
     await b.run('card.shadowRoot.querySelector(".row").scrollLeft = 0');
     await b.drag([x, y], [x - 3, y]); // a hand that shakes a little still presses
@@ -77,3 +78,33 @@ for (const [name, w, h] of [["wide", 1280, 850], ["phone width", 390, 844]]) {
     await b.size(1280, 850);
   });
 }
+
+test("mouse drag: what is a drag, what is a press, and how one ends", async () => {
+  await b.size(1280, 850, false);
+  // steps run inside the page: P = pointer event, C = click on a tile, at = scroll position now
+  const go = async (steps) => {
+    await b.open(makeHome(), {}); await sent();
+    return b.run(`(async () => {
+      const row = card.shadowRoot.querySelector(".row"), tiles = row.querySelectorAll(".tile"), at = () => Math.round(row.scrollLeft);
+      const P = (type, x, o = {}) => (o.on || row).dispatchEvent(new PointerEvent(type, { pointerType: "mouse", button: 0, buttons: 1, clientX: x, clientY: 0, bubbles: true, composed: true, ...o }));
+      const C = (k = 1) => { tiles[k].click(); return calls.splice(0).filter((c) => c[0] !== "ws").length; };
+      const rest = () => new Promise((r) => setTimeout(r, 40));
+      ${steps} })()`);
+  };
+  const on = "{ on: tiles[1] }";
+  assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 495); return [at(), C()];`), [0, 1], "5 px is a press");
+  assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 494); return [at(), C()];`), [6, 0], "6 px is a drag, and the row follows at once");
+  assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 500, { clientY: 60 }); return [at(), C()];`), [0, 1], "up and down is no drag");
+  assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 440); P("pointermove", 500); return [at(), C()];`), [0, 0], "out and back is still a drag");
+  assert.deepEqual(await go('P("pointerdown", 500, { on: tiles[0] }); P("pointermove", 440); return [at(), C(0)];'), [60, 0], "from Clean too: it does not start");
+  assert.deepEqual(await go('P("pointerdown", 500); P("pointermove", 440); return at();'), 60, "from the gap between two tiles");
+  assert.deepEqual(await go('P("pointerdown", 500, { on: card.shadowRoot.querySelector(".title") }); P("pointermove", 440); return at();'), 0, "not from outside the row");
+  assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 440, { buttons: 0 }); return [at(), C()];`), [0, 1], "no button held");
+  assert.deepEqual(await go('P("pointerdown", 500, { on: tiles[1], pointerType: "touch" }); P("pointermove", 440, { pointerType: "touch" }); return [at(), C()];'), [0, 1], "a finger is left to the browser");
+  for (const end of ["pointerup", "pointercancel"]) assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 440); P("${end}", 440); await rest(); const r = card.shadowRoot.querySelector(".row");
+    P("pointermove", 400, { on: r }); const x = Math.round(r.scrollLeft); r.querySelectorAll(".tile")[1].click(); return [x, calls.filter((c) => c[0] !== "ws").length];`), [60, 1], `after ${end} it no longer follows, and the next press works`);
+  assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 440); card.remove(); document.body.append(card); await rest(); card.shadowRoot.querySelectorAll(".row .tile")[1].click();
+    return calls.filter((c) => c[0] !== "ws").length;`), 1, "taken off the page in the middle of a drag, it works when it is back");
+  assert.deepEqual(b.errors, []);
+  await b.size(1280, 850);
+});
