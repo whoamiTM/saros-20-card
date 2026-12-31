@@ -79,8 +79,8 @@ export async function launch({ files = {}, args = [] } = {}) {
     await new Promise((ok) => setTimeout(ok, 120));
   };
   // a real mouse: press at one point, move in steps, let go at the other
+  const mouse = (type, x, y, buttons, button = "left") => send("Input.dispatchMouseEvent", { type, x, y, button, buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
   const drag = async (from, to, steps = 8) => {
-    const mouse = (type, x, y, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
     await mouse("mousePressed", ...from, 1);
     for (let k = 1; k <= steps; k++) await mouse("mouseMoved", from[0] + (to[0] - from[0]) * k / steps, from[1] + (to[1] - from[1]) * k / steps, 1);
     await mouse("mouseReleased", ...to, 0);
@@ -89,5 +89,5 @@ export async function launch({ files = {}, args = [] } = {}) {
   const text = () => run('card.shadowRoot.getElementById("ui").innerText');
   const shot = async (file) => { await run("scrollTo(0,0)"); writeFileSync(file, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64")); };
   const close = async () => { ws.close(); const gone = new Promise((ok) => chrome.on("exit", ok)); chrome.kill(); await gone; server.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); };
-  return { open, tap, drag, text, run, shot, size, close, errors, seen };
+  return { open, tap, drag, mouse, text, run, shot, size, close, errors, seen };
 }

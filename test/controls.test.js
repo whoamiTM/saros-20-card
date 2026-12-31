@@ -86,8 +86,10 @@ test("mouse drag: what is a drag, what is a press, and how one ends", async () =
     await b.open(makeHome(), {}); await sent();
     return b.run(`(async () => {
       const row = card.shadowRoot.querySelector(".row"), tiles = row.querySelectorAll(".tile"), at = () => Math.round(row.scrollLeft);
-      const P = (type, x, o = {}) => (o.on || row).dispatchEvent(new PointerEvent(type, { pointerType: "mouse", button: 0, buttons: 1, clientX: x, clientY: 0, bubbles: true, composed: true, ...o }));
-      const C = (k = 1) => { tiles[k].click(); return calls.splice(0).filter((c) => c[0] !== "ws").length; };
+      let last = 0; // a browser sends the mouse event right after the pointer event
+      const P = (type, x, o = {}) => { last = x; const e = { pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: 0, bubbles: true, composed: true, ...o };
+        (o.on || row).dispatchEvent(new PointerEvent(type, e)); if (e.pointerType === "mouse") (o.on || row).dispatchEvent(new MouseEvent(type.replace("pointer", "mouse"), e)); };
+      const C = (k = 1) => { tiles[k].dispatchEvent(new MouseEvent("click", { detail: 1, clientX: last, bubbles: true, composed: true })); return calls.splice(0).filter((c) => c[0] !== "ws").length; };
       const rest = () => new Promise((r) => setTimeout(r, 40));
       ${steps} })()`);
   };
@@ -99,12 +101,58 @@ test("mouse drag: what is a drag, what is a press, and how one ends", async () =
   assert.deepEqual(await go('P("pointerdown", 500, { on: tiles[0] }); P("pointermove", 440); return [at(), C(0)];'), [60, 0], "from Clean too: it does not start");
   assert.deepEqual(await go('P("pointerdown", 500); P("pointermove", 440); return at();'), 60, "from the gap between two tiles");
   assert.deepEqual(await go('P("pointerdown", 500, { on: card.shadowRoot.querySelector(".title") }); P("pointermove", 440); return at();'), 0, "not from outside the row");
-  assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 440, { buttons: 0 }); return [at(), C()];`), [0, 1], "no button held");
+  assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 440, { buttons: 0 }); P("pointermove", 400); return at();`), 0, "a release nobody saw: the next move without a button ends it");
   assert.deepEqual(await go('P("pointerdown", 500, { on: tiles[1], pointerType: "touch" }); P("pointermove", 440, { pointerType: "touch" }); return [at(), C()];'), [0, 1], "a finger is left to the browser");
-  for (const end of ["pointerup", "pointercancel"]) assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 440); P("${end}", 440); await rest(); const r = card.shadowRoot.querySelector(".row");
-    P("pointermove", 400, { on: r }); const x = Math.round(r.scrollLeft); r.querySelectorAll(".tile")[1].click(); return [x, calls.filter((c) => c[0] !== "ws").length];`), [60, 1], `after ${end} it no longer follows, and the next press works`);
+  assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 440); P("pointerup", 440); await rest(); const r = card.shadowRoot.querySelector(".row");
+    P("pointermove", 400, { on: r }); const x = Math.round(r.scrollLeft); r.querySelectorAll(".tile")[1].click(); return [x, calls.filter((c) => c[0] !== "ws").length];`), [60, 1], "after letting go it no longer follows, and a key press on a tile works");
   assert.deepEqual(await go(`P("pointerdown", 500, ${on}); P("pointermove", 440); card.remove(); document.body.append(card); await rest(); card.shadowRoot.querySelectorAll(".row .tile")[1].click();
     return calls.filter((c) => c[0] !== "ws").length;`), 1, "taken off the page in the middle of a drag, it works when it is back");
+  assert.deepEqual(b.errors, []);
+  await b.size(1280, 850);
+});
+
+test("mouse drag: no way round it to a clean", async () => {
+  await b.size(1280, 850, false);
+  const start = async () => {
+    await b.open(makeHome(), {}); await sent();
+    return b.run('(() => { const q = card.shadowRoot.querySelector(".row .tile").getBoundingClientRect(); return [q.right - 15, q.y + q.height / 2]; })()');
+  };
+  const at = () => b.run('Math.round(card.shadowRoot.querySelector(".row").scrollLeft)');
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const got = {}; // scroll position, calls sent
+  let [x, y] = await start(); // two quick drags while the page is busy
+  await b.mouse("mousePressed", x, y, 1); await b.mouse("mouseMoved", x - 30, y, 1);
+  await b.run('set("sensor.robbi_akku", "41")'); // and the row is drawn anew under the second drag
+  const busy = b.run("new Promise((r) => setTimeout(() => { const t = performance.now(); while (performance.now() - t < 150); r(); }, 0))");
+  await wait(20); const up = b.mouse("mouseReleased", x - 30, y, 0); await wait(60); const down = b.mouse("mousePressed", x, y, 1);
+  await Promise.all([busy, up, down]); await wait(30);
+  await b.mouse("mouseMoved", x - 30, y, 1); await b.mouse("mouseReleased", x - 30, y, 0); await wait(80);
+  got["two quick drags"] = [await at(), (await sent()).length];
+
+  [x, y] = await start(); // no move event before the release
+  await b.mouse("mousePressed", x, y, 1); await b.mouse("mouseReleased", x - 40, y, 0); await wait(80);
+  got["a flick"] = [await at(), (await sent()).length];
+
+  [x, y] = await start(); // the page around the card keeps the moves to itself
+  await b.run('for (const t of ["pointermove", "mousemove", "mouseup"]) document.body.addEventListener(t, (e) => e.stopPropagation())');
+  await b.drag([x, y], [x - 40, y]);
+  got["moves stopped on the way up"] = [await at(), (await sent()).length];
+
+  [x, y] = await start(); // the right button was down first
+  await b.mouse("mousePressed", x, y, 2, "right"); await b.mouse("mousePressed", x, y, 3); await b.mouse("mouseMoved", x - 40, y, 3);
+  await b.mouse("mouseReleased", x - 40, y, 2); await b.mouse("mouseReleased", x - 40, y, 0, "right"); await wait(80);
+  got["with another button down"] = [await at(), (await sent()).length];
+
+  [x, y] = await start(); // a finger on the same screen
+  await b.mouse("mousePressed", x, y, 1); await b.mouse("mouseMoved", x - 40, y, 1);
+  await b.run('for (const t of ["pointerdown", "pointercancel"]) card.shadowRoot.querySelector(".row").dispatchEvent(new PointerEvent(t, { pointerType: "touch", pointerId: 9, button: 0, bubbles: true, composed: true }))');
+  await wait(30); await b.mouse("mouseReleased", x - 40, y, 0); await wait(80);
+  got["with a finger"] = [await at(), (await sent()).length];
+
+  assert.deepEqual(got, { "two quick drags": [60, 0], "a flick": [40, 0], "moves stopped on the way up": [40, 0], "with another button down": [40, 0], "with a finger": [40, 0] });
+  await b.drag([x, y], [x, y]); // and after all that a plain click works
+  assert.equal((await sent()).length, 1);
   assert.deepEqual(b.errors, []);
   await b.size(1280, 850);
 });
