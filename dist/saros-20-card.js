@@ -842,7 +842,7 @@ export class Saros20Card extends Base {
       if (!d.held && !up) return;
       if (Math.abs(ev.clientX - d.x) > 5) d.moved = true;
       const row = d.moved && this._root.querySelector(".row"); // a redraw may have replaced it
-      if (row) row.scrollLeft = d.left + d.x - ev.clientX;
+      if (row) row.scrollLeft = d.left + (d.x - ev.clientX) * row.offsetWidth / row.getBoundingClientRect().width; // the card may be scaled
     };
     this._widths = new Map();
     this._fonts = () => { this._widths.clear(); this._spots = null; if (this._narrow && this._ui.screen === "map") this._draw(); }; // names were measured in the font before

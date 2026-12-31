@@ -54,11 +54,13 @@ test("pause, resume, and a robot that moved on while the finger was down", async
 });
 
 
-for (const [name, w, h] of [["wide", 1280, 850], ["phone width", 390, 844]]) {
+for (const [name, w, h] of [["wide", 1280, 850], ["phone width", 390, 844], ["scaled up", 620, 900], ["scaled down", 900, 850]]) {
   test(`${name}: the mouse drags the row of tiles and starts nothing`, async () => {
     await b.size(w, h, false);
     await b.open(makeHome(), {}); await sent();
-    const row = () => b.run('Math.round(card.shadowRoot.querySelector(".row").scrollLeft)');
+    // how far the tiles moved on the screen, which on a scaled card is not scrollLeft
+    const tile = 'card.shadowRoot.querySelector(".row .tile").getBoundingClientRect().x';
+    const from = await b.run(tile), row = async () => { const d = from - await b.run(tile); return Math.abs(d - 60) < 1.5 ? 60 : Math.round(d); };
     const [x, y, room] = await b.run(`(() => { const r = card.shadowRoot.querySelector(".row"), t = r.querySelectorAll(".tile")[1]; r.scrollIntoView({ block: "center" });
       const q = t.getBoundingClientRect(); return [q.right - 20, q.y + q.height / 2, r.scrollWidth - r.clientWidth]; })()`);
     assert.ok(room > 60, "the row has more tiles than fit");
