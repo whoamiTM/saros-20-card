@@ -86,8 +86,13 @@ export async function launch({ files = {}, args = [] } = {}) {
     await mouse("mouseReleased", ...to, 0);
     await new Promise((ok) => setTimeout(ok, 120));
   };
+  const space = async () => {
+    const k = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+    await send("Input.dispatchKeyEvent", { type: "keyDown", text: " ", ...k }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
+    await new Promise((ok) => setTimeout(ok, 120));
+  };
   const text = () => run('card.shadowRoot.getElementById("ui").innerText');
   const shot = async (file) => { await run("scrollTo(0,0)"); writeFileSync(file, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64")); };
   const close = async () => { ws.close(); const gone = new Promise((ok) => chrome.on("exit", ok)); chrome.kill(); await gone; server.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); };
-  return { open, tap, drag, mouse, text, run, shot, size, close, errors, seen };
+  return { open, tap, drag, mouse, space, text, run, shot, size, close, errors, seen };
 }

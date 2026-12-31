@@ -151,6 +151,13 @@ test("mouse drag: no way round it to a clean", async () => {
   got["with a finger"] = [await at(), (await sent()).length];
 
   assert.deepEqual(got, { "two quick drags": [60, 0], "a flick": [40, 0], "moves stopped on the way up": [40, 0], "with another button down": [40, 0], "with a finger": [40, 0] });
+  [x, y] = await start(); // Space, to scroll the page, after a drag
+  await b.drag([x, y], [x - 40, y]); await b.space();
+  assert.deepEqual([await at(), await sent()], [40, []], "Space after a drag");
+  await b.run('card.shadowRoot.querySelector(".row .tile").focus()'); await b.space(); // but a tile reached with Tab is pressed
+  assert.deepEqual(await sent(), [["vacuum.start", "vacuum.robbi", {}]]);
+
+  [x, y] = await start();
   await b.drag([x, y], [x, y]); // and after all that a plain click works
   assert.equal((await sent()).length, 1);
   assert.deepEqual(b.errors, []);

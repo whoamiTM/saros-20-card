@@ -832,6 +832,7 @@ export class Saros20Card extends Base {
     this._root.addEventListener("mousedown", (ev) => {
       if (ev.button !== 0) return;
       const row = ev.target.closest?.(".row");
+      if (row) ev.preventDefault(); // the mouse leaves no tile focused, for a later Space to press
       this._drag = row ? { x: ev.clientX, left: row.scrollLeft, held: true, moved: false } : null;
     });
     this._move = (ev) => {
