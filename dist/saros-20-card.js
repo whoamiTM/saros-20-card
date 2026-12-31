@@ -825,10 +825,22 @@ export class Saros20Card extends Base {
     this._root = this.shadowRoot.getElementById("ui");
     this._root.addEventListener("click", (ev) => this._click(ev));
     // A redraw between finger-down and finger-up would swallow the tap: hold it back.
-    this._root.addEventListener("pointerdown", (ev) => { if (ev.button === 0) this._down = true; });
+    this._root.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      this._down = true;
+      const row = ev.pointerType === "mouse" && ev.target.closest?.(".row");
+      this._drag = row ? { row, x: ev.clientX, left: row.scrollLeft, moved: false } : null;
+    });
+    // Fingers scroll the row of tiles by themselves; a mouse has to drag it.
+    this._move = (ev) => {
+      const d = this._drag;
+      if (!d || !(ev.buttons & 1)) return;
+      if (Math.abs(ev.clientX - d.x) > 5) d.moved = true;
+      if (d.moved) d.row.scrollLeft = d.left + d.x - ev.clientX;
+    };
     this._widths = new Map();
     this._fonts = () => { this._widths.clear(); this._spots = null; if (this._narrow && this._ui.screen === "map") this._draw(); }; // names were measured in the font before
-    this._up = () => { if (this._down) setTimeout(() => { this._down = false; this._draw(); }, 0); };
+    this._up = () => { if (this._down) setTimeout(() => { this._down = false; this._drag = null; this._draw(); }, 0); };
   }
 
   // History after a clean: once the recorder has it, and once the blueprint has saved its map
@@ -888,6 +900,7 @@ export class Saros20Card extends Base {
   getGridOptions() { return { columns: "full", min_columns: 6, rows: "auto" }; }
 
   connectedCallback() {
+    window.addEventListener("pointermove", this._move);
     window.addEventListener("pointerup", this._up);
     window.addEventListener("pointercancel", this._up);
     this._size = new ResizeObserver(() => this._fit());
@@ -896,11 +909,12 @@ export class Saros20Card extends Base {
     this._draw();
   }
   disconnectedCallback() {
+    window.removeEventListener("pointermove", this._move);
     window.removeEventListener("pointerup", this._up);
     window.removeEventListener("pointercancel", this._up);
     this._size?.disconnect();
     document.fonts?.removeEventListener("loadingdone", this._fonts);
-    this._down = false;
+    this._down = false; this._drag = null;
   }
 
   /* ---- data ---- */
@@ -1446,6 +1460,7 @@ export class Saros20Card extends Base {
   }
 
   _click(ev) {
+    if (this._drag?.moved) return; // the end of a drag, not a press
     const b = ev.target.closest?.("[data-act]");
     if (!b || b.getAttribute("aria-disabled") === "true") return;
     const { act, arg } = b.dataset, u = this._ui, i = this._ids;

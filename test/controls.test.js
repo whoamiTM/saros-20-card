@@ -53,3 +53,27 @@ test("pause, resume, and a robot that moved on while the finger was down", async
   assert.deepEqual(await sent(), [], "the button said Pause, the robot is already paused: send nothing");
 });
 
+
+for (const [name, w, h] of [["wide", 1280, 850], ["phone width", 390, 844]]) {
+  test(`${name}: the mouse drags the row of tiles and starts nothing`, async () => {
+    await b.size(w, h, false);
+    await b.open(makeHome(), {}); await sent();
+    const row = () => b.run('Math.round(card.shadowRoot.querySelector(".row").scrollLeft)');
+    const [x, y, room] = await b.run(`(() => { const r = card.shadowRoot.querySelector(".row"), t = r.querySelectorAll(".tile")[1]; r.scrollIntoView({ block: "center" });
+      const q = t.getBoundingClientRect(); return [q.right - 20, q.y + q.height / 2, r.scrollWidth - r.clientWidth]; })()`);
+    assert.ok(room > 60, "the row has more tiles than fit");
+    await b.drag([x, y], [x - 60, y]); // lets go over the tile it pressed
+    assert.equal(await row(), 60); assert.deepEqual(await sent(), [], "a drag is not a press");
+    await b.drag([x - 60, y], [x, y]);
+    assert.equal(await row(), 0, "and back"); assert.deepEqual(await sent(), []);
+    await b.drag([x, y], [x - 60, y - 300]); // lets go outside the row
+    assert.equal(await row(), 60); assert.deepEqual(await sent(), []);
+    await b.run('set("sensor.robbi_zustand", "charging")');
+    assert.equal(await row(), 60, "a redraw keeps the place");
+    await b.run('card.shadowRoot.querySelector(".row").scrollLeft = 0');
+    await b.drag([x, y], [x - 3, y]); // a hand that shakes a little still presses
+    assert.equal((await sent()).length, 1); assert.equal(await row(), 0);
+    assert.deepEqual(b.errors, []);
+    await b.size(1280, 850);
+  });
+}

@@ -31,7 +31,8 @@ The home, map and history in these pictures are made up.
 - **Top line:** when the last clean started, how long it took and the area it covered. Tap it for History.
 - **The robot**, its name, battery and status. **Enter** opens the map.
 - **Tiles:** *Clean* starts a clean of the whole map. Then comes one tile for each routine you made in the
-  Roborock app; tap to run it. *More* opens all routines. Swipe the row to see the rest.
+  Roborock app; tap to run it. *More* opens all routines. Swipe the row, or drag it with a mouse,
+  to see the rest.
 - **Message line:** problems with the robot or dock, such as a water tank that needs attention. During a clean it
   shows the room, progress and area, and afterwards the time left to dry the mop.
 - **Wear parts:** life left for the brushes, filter, sensors and dock strainer, in orange below 40%. Tap a
